@@ -38,39 +38,61 @@ documented choice.
 
 ## Step 2 — Tracing
 
-### What Amira implements [Weber §2.3, Help]
+### Verified behaviour (implemented in `cyltrace.trace`)
 
-Weber's version drops Rigort's co-circularity and distance terms:
+Reverse-engineered from the two Amira reference datasets (2026-10-27): our
+tracer reproduces the same number of lines (15, 7), 19/22 lines point for point,
+and Amira's per-point `ContinuationQuality` to < 2e-4. FPR/FNR < 3 % at a
+2-voxel matching radius. Remaining differences are 1–3 voxel local detours
+(near-ties), which matter only for exact reproduction.
 
-    S(p, p_c) = C(p_c) · L(p, p_c)
-    L(p, p_c) = exp(-(β + γ) / w_o²)        ← as printed in Weber
+**Score.** For current point `p` and candidate voxel `x`:
 
-- `p`: current last point on the line; `p_c`: candidate voxel in the search cone.
-- `C(p_c)`: correlation at the candidate.
-- `β`, `γ`: angles between `p - p_c` and the template orientation at `p` and `p_c`.
-- `w_o`: **Direction coefficient** (larger → follows curves more easily).
+    S(p, x) = C(x) · exp(-(β + γ)² / (π·w)²)
 
-Procedure:
-1. Seeds: every voxel with correlation > `C_min` (**Minimum seed correlation**).
-   Rigort processes seeds in descending correlation order.
-2. From a seed, trace in both directions along the seed's orientation.
-3. Each step: candidates are voxels in a cone with apex `p`, axis along the
-   current direction, length `d` (**Search cone Length** = *maximum step*), and
-   **full** aperture **Angle**. Candidates closer than **Minimum step size** %
-   × `d` are skipped (Weber: "at least 5 nm" with d = 50 nm → 10 %).
-4. Move to the candidate with max `S`. Stop when no candidate has
-   `S > S_min` (**Minimum continuation quality**). For a straight continuation
-   (β = γ = 0, L = 1) that reduces to `C > S_min` [Help].
-5. **Minimum distance**: new lines are not traced inside cylinders of this
-   radius around existing lines [Help].
-6. **Minimum length**: shorter lines are dropped [Help].
-7. Per-point `S` is stored as `ContinuationQuality` in the spatial graph [Help].
+- `C(x)`: correlation field value as stored (byte scale in Amira output).
+- `β`, `γ`: angles **in radians** between the unit step `x − p` and the
+  orientation axes at `p` and `x`, sign-free (`arccos |u·a|`).
+- `w`: Direction coefficient. Fit: `−ln(S/C) = 1.1258 (β+γ)²` with zero
+  residual on both datasets (w = 0.3), and 1/1.1258 = (0.3π)². So Amira's
+  `w` = Rigort's σ_L / π, the term is **squared** (Weber's printed formula
+  omits the square), and there are no co-circularity or distance terms.
+  *Caveat:* both datasets used w = 0.3, so the π·w scaling is inferred from one
+  value; a run with another direction coefficient would confirm it.
 
-Help notes that Linux and Windows give slightly different results.
-Help also lists a **Multiple Hypothesis Tracing** option (Friman et al. 2010):
-look ahead over a search tree and pick the step with the best average
-continuation quality. Not used in our reference data, but a candidate
-improvement later.
+**Steps.**
+1. Seeds: voxels with `C > min seed correlation`, descending `C`.
+2. From the seed, trace both ways along ± the seed's axis. Points are stored end
+   to end; the seed's stored quality is the mean of its two neighbours'.
+3. Candidates: voxel centres `x` with `min_step ≤ |x − p| ≤ cone length`
+   (min step = fraction × length, inclusive) and angle to the axis at `p` ≤
+   half the **full** cone angle. The axis at `p` is signed to agree with the
+   previous step (the seed axis for the first step).
+4. Move to the candidate with the **maximum S** (380/382 steps). Stop when the
+   maximum `S ≤ min continuation quality`, or when the cone leaves the volume.
+5. **Minimum distance**: after a line ends, voxels within this distance of it
+   cannot seed. Verified: in the tutorial (min length 0) every voxel with
+   `C > C_min` lies within min distance of a traced line. We also block
+   continuation into such voxels (help: lines are not traced inside other
+   lines' cylinders); not separately verified.
+6. **Minimum length**: shorter lines are dropped from the output but **still
+   exclude** their neighbourhood — needed to reproduce the synapse line count.
+
+**Minor discrepancies (not modelled).**
+- Ties in S: Amira doesn't consistently pick the nearest (1/3 and 3/5 cases);
+  we take the nearest.
+- One synapse first step skipped a candidate at exactly the minimum step distance.
+
+### Orientation encoding (verified)
+
+`ushort` code: low byte `lo` (0–179, latitude; 90 = pole), high byte `hi`
+(0–180, azimuth stepping ≈ 5°/cos lo, rounded to whole degrees):
+
+    axis = (cos lo · cos hi,  cos lo · sin hi,  −sin lo)    in (x, y, z)
+
+Median angle to the traced line direction: 2.35° (tutorial), 1.72° (synapse);
+p90 ≈ 5°. The same formula with +sin lo is clearly worse (median 5°, p90 35°).
+Implemented as `cyltrace.io.amira.decode_orientation_codes`.
 
 ### Rigort's fuller formulation (for reference)
 
@@ -78,44 +100,33 @@ improvement later.
     C = exp(-(β - γ)² / σ_C²),  L = exp(-(β + γ)² / σ_L²),  D = exp(-‖x - x0‖² / σ_D²)
 
 with cone height `h² ≤ -σ_D² log t1` and opening angle `α² ≤ -4σ_L² log t1`.
-Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm. After each line,
-its volume is added to a mask; tracing ends when the next seed's CC < `t2`.
+Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm.
 
 ### Parameter mapping
 
-| Amira port | Weber symbol | Weber value (MT) | Tutorial | SJR actin |
+| Amira port | `TraceParameters` field | Weber (MT) | Tutorial | SJR actin |
 |---|---|---|---|---|
-| Minimum seed correlation | C_min | 0.27–0.33 | 68 | 0.8 × field max |
-| Minimum continuation quality | S_min | 0.18 | 45 | 0.7 × field max |
-| Direction coefficient | w_o | 0.3 | 0.3 | 0.3 |
-| Search cone Length | d (max step) | 50 nm | 50 nm | 100 nm |
-| Search cone Angle (full) | — | — | 37° | 37° |
-| Minimum step size (%) | — | 10 % (5 nm) | 10 | 10 |
-| Minimum distance | — | — | 14 nm | 10 nm |
-| Minimum length | — | — | 0 | 70 nm |
+| Minimum seed correlation | `min_seed_correlation` | 0.27–0.33 | 68 | 0.8 × field max |
+| Minimum continuation quality | `min_continuation_quality` | 0.18 | 45 | 0.7 × field max |
+| Direction coefficient | `direction_coefficient` | 0.3 | 0.3 | 0.3 |
+| Search cone Length | `search_cone_length` | 50 nm | 50 nm | 100 nm |
+| Search cone Angle (full) | `search_cone_angle` | — | 37° | 37° |
+| Minimum step size (%) | `min_step_fraction` | 10 % | 10 | 10 |
+| Minimum distance | `min_distance` | — | 14 nm | 10 nm |
+| Minimum length | `min_length` | — | 0 | 70 nm |
 
-## OPEN questions for step 2
+## OPEN questions
 
-1. **Byte scale of CC.** Weber's 0.27 / 0.18 × 255 = 68.9 / 45.9, matching
-   the tutorial's 68 / 45 — strong evidence that byte ≈ CC × 255. Verify
-   (rounding? negative CC clipped to 0?).
-2. **Orientation encoding.** Packed `ushort`; decode the two angles and their
-   axis convention.
-3. **Form of L.** Weber prints `exp(-(β+γ)/w_o²)`; Rigort uses `(β+γ)²`. Also,
-   are the angles in radians? And how is the undirected orientation axis signed
-   (|cos| folding, or flipped to agree with the trace direction)?
-   Testable: recompute `S` at Amira's traced points and compare with the stored
-   `ContinuationQuality`.
-4. **Candidate set.** Voxel centres only (supported by evidence below)? Cone
-   membership measured from `p` to voxel centres?
-5. **Minimum distance semantics.** Does it block seeds only, continuation too,
-   or both? Is the exclusion volume built from line segments or from points?
-6. **Seed order and both-direction joining.** Descending CC [Rigort]? How are
-   the forward and backward halves joined?
-7. **Minimum length**: curved or chord length?
-8. **φ/θ definitions** in the output statistics: Rigort p.138 has φ from the Y
-   (tilt) axis in XY [0, 180] and θ from the XY plane; Notion notes have θ from
-   the Z axis. Check against Amira's statistics XML.
+1. **Byte scale of CC.** Weber's 0.27 / 0.18 × 255 = 68.9 / 45.9 matches the
+   tutorial's 68 / 45 → byte ≈ CC × 255 (rounding, clipping unverified).
+   Matters for step 1, not for tracing Amira fields.
+2. **Direction coefficient scaling** (see caveat above): confirm with w ≠ 0.3.
+3. **Minimum distance during continuation** — implemented as blocking; unverified.
+4. **Minimum length**: curved or chord? All reference lines are far above the
+   threshold; we use curved length.
+5. **φ/θ definitions** in Amira's output statistics: Rigort p.138 has φ from the
+   Y (tilt) axis in XY [0, 180] and θ from the XY plane; Notion notes have θ
+   from the Z axis. Check against Amira's statistics XML before exporting them.
 
 ### Evidence from reference data (2026-10-27)
 
@@ -126,9 +137,9 @@ Observations only — these narrow the OPEN items but do not close them.
   file units, so scale all tutorial `.am` coordinates/lengths by 0.1 for nm;
   `params.md` there is already converted. Grid: 200 × 200 × 160, isotropic.
   `synapse_mts_p12` units are correct (2.5 nm/voxel, 204 × 405 × 117).
-- **Correlation field (OPEN 1):** `byte`; range 0–124 (tutorial), 0–126
+- **Correlation field:** `byte`; range 0–124 (tutorial), 0–126
   (synapse).
-- **Orientation field (OPEN 2):** `ushort`. Low byte ∈ {0, 5, …, 175} (5°
+- **Orientation field:** `ushort`. Low byte ∈ {0, 5, …, 175} (5°
   steps, matching angular sampling 5); high byte ∈ 0–180 with irregular steps.
   844 distinct codes in the tutorial, matching Weber's "~850 orientations".
   Voxels with CC = 0 hold 20480 (hi 80, lo 0).
@@ -136,8 +147,8 @@ Observations only — these narrow the OPEN items but do not close them.
   point stores `ContinuationQuality` (e.g. 45.8, 55.7 — not integers, so S is
   computed in float). Points in the first edge sit exactly on voxel centres
   (origin 395 + k·11.78) with steps of (4, 3, 3) voxels ≈ 6.9 nm, within the
-  5–50 nm step range (OPEN 4). Edge attributes include `OrientationTheta`,
-  `OrientationPhi`, `CurvedLength`, `ChordLength` (OPEN 7, 8).
+  5–50 nm step range. Edge attributes include `OrientationTheta`,
+  `OrientationPhi`, `CurvedLength`, `ChordLength`.
 - **Input:** `input.am` = `input.mrc` reinterpreted as uint8, for both datasets.
 
 ---

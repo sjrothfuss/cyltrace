@@ -15,6 +15,7 @@ requires-python = ">=3.11"
 # local driver first (see README), otherwise pip may pull an incompatible one.
 dependencies = [
     "numpy>=1.26",
+    "scipy>=1.11",
     "torch>=2.4",
     "mrcfile>=1.5.0",
     "starfile>=0.5.6",

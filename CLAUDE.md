@@ -21,6 +21,9 @@ Never resolve an OPEN item by assumption — check Amira reference data, or ask.
 ## Layout
 
 - `src/cyltrace/` — library code (all logic lives here)
+  - `io/amira.py` — AmiraMesh lattices + spatial graphs; Amira orientation-code decoding
+  - `trace.py` — step 2 tracer (`trace_lines`, `TraceParameters`, `lines_to_spatial_graph`)
+  - `evaluate.py` — Weber FPR/FNR point-matching between line sets
 - `tests/` — pytest; mark GPU tests `@pytest.mark.gpu`
 - `docs/` — algorithm notes (tracked)
 - `data/amira_reference/<dataset>/` — Amira ground truth (git-ignored; see `data/README.md`)

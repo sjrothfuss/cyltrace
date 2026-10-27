@@ -1,0 +1,4 @@
+[flake8]
+# Match ruff format (Black style); E203 conflicts with its slice spacing.
+max-line-length = 88
+extend-ignore = E203

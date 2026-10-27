@@ -1,0 +1,216 @@
+import numpy as np
+import pytest
+import torch
+
+from cyltrace.evaluate import match_rates
+from cyltrace.io.amira import (
+    decode_orientation_codes,
+    orientation_code_table,
+    read_lattice,
+    read_spatial_graph,
+    write_spatial_graph,
+)
+from cyltrace.trace import TraceParameters, lines_to_spatial_graph, trace_lines
+
+SHAPE = (40, 60, 120)  # (z, y, x)
+
+
+def ridge(shape, centers, peak=100.0, sigma=1.5):
+    """Correlation field with Gaussian ridges along x at given (y, z) centers."""
+    z, y, _ = np.indices(shape)
+    field = np.zeros(shape)
+    for yc, zc in centers:
+        field = np.maximum(
+            field, peak * np.exp(-((y - yc) ** 2 + (z - zc) ** 2) / (2 * sigma**2))
+        )
+    return field
+
+
+def x_aligned():
+    """Orientation index field (all 0) and a single +x direction."""
+    return np.zeros(SHAPE, dtype=np.int64), np.array([[1.0, 0.0, 0.0]])
+
+
+def params(**kw):
+    defaults = dict(
+        min_seed_correlation=60,
+        min_continuation_quality=40,
+        search_cone_length=10,
+        search_cone_angle=37,
+        min_distance=4,
+    )
+    defaults.update(kw)
+    return TraceParameters(**defaults)
+
+
+# --- orientation decoding ------------------------------------------------------
+
+
+def test_decode_orientation_codes():
+    hi_lo = lambda hi, lo: (hi << 8) | lo  # noqa: E731
+    v = decode_orientation_codes(np.array([hi_lo(0, 0), hi_lo(90, 0), hi_lo(0, 90)]))
+    np.testing.assert_allclose(v, [[1, 0, 0], [0, 1, 0], [0, 0, -1]], atol=1e-12)
+    table = orientation_code_table()
+    assert table.shape == (65536, 3)
+    np.testing.assert_allclose(np.linalg.norm(table, axis=1), 1.0)
+
+
+def test_decode_orientation_codes_rejects_bad_input():
+    with pytest.raises(TypeError):
+        decode_orientation_codes(np.array([1.5]))
+    with pytest.raises(ValueError):
+        decode_orientation_codes(np.array([70000]))
+
+
+# --- synthetic tracing -----------------------------------------------------------
+
+
+def test_straight_ridge_gives_one_straight_line():
+    corr = ridge(SHAPE, [(30, 20)])
+    lines = trace_lines(corr, *x_aligned(), params(), voxel_size=1.0)
+    assert len(lines) == 1
+    pts = lines[0].points
+    np.testing.assert_array_equal(pts[:, 1], 30)
+    np.testing.assert_array_equal(pts[:, 2], 20)
+    assert pts[:, 0].min() < 10 and pts[:, 0].max() > SHAPE[2] - 11  # spans the box
+    assert np.all(np.diff(pts[:, 0]) > 0)  # ordered end to end
+    # Straight steps along the ridge: S equals the correlation (L = 1).
+    interior = np.arange(len(pts)) != lines[0].seed_index
+    np.testing.assert_allclose(lines[0].quality[interior], 100.0, rtol=1e-5)
+
+
+def test_parallel_ridges_separate_vs_merged_by_min_distance():
+    corr = ridge(SHAPE, [(20, 20), (40, 20)])
+    assert len(trace_lines(corr, *x_aligned(), params(min_distance=4), 1.0)) == 2
+    # Exclusion radius larger than the separation suppresses the second line.
+    assert len(trace_lines(corr, *x_aligned(), params(min_distance=25), 1.0)) == 1
+
+
+def test_gap_longer_than_cone_splits_line():
+    corr = ridge(SHAPE, [(30, 20)])
+    corr[:, :, 50:66] = 0  # 16-voxel gap
+    assert len(trace_lines(corr, *x_aligned(), params(search_cone_length=10), 1.0)) == 2
+    assert len(trace_lines(corr, *x_aligned(), params(search_cone_length=25), 1.0)) == 1
+
+
+def test_thresholds():
+    corr = ridge(SHAPE, [(30, 20)])
+    assert trace_lines(corr, *x_aligned(), params(min_seed_correlation=100), 1.0) == []
+    # Continuation threshold above the ridge: seeds trace nothing.
+    assert (
+        trace_lines(corr, *x_aligned(), params(min_continuation_quality=100), 1.0) == []
+    )
+
+
+def test_min_length_drops_short_lines():
+    corr = ridge(SHAPE, [(30, 20)])
+    corr[:, :, 30:] = 0
+    kept = trace_lines(corr, *x_aligned(), params(min_length=20), voxel_size=1.0)
+    assert len(kept) == 1
+    assert trace_lines(corr, *x_aligned(), params(min_length=20), voxel_size=0.5) == []
+
+
+def test_curved_ridge_followed_with_tangent_orientations():
+    shape, radius, center = (30, 100, 100), 35.0, (50.0, 50.0)
+    z, y, x = np.indices(shape)
+    r = np.hypot(x - center[0], y - center[1])
+    corr = 100 * np.exp(-((r - radius) ** 2 + (z - 15) ** 2) / (2 * 1.5**2))
+    angle = np.arctan2(y - center[1], x - center[0])
+    tangents = np.stack([-np.sin(angle), np.cos(angle), np.zeros_like(angle)], -1)
+    index = np.arange(corr.size).reshape(shape)
+    p = params(search_cone_length=8, search_cone_angle=60, min_seed_correlation=90)
+    lines = trace_lines(corr, index, tangents.reshape(-1, 3), p, voxel_size=1.0)
+
+    assert len(lines) == 1
+    pts = lines[0].points
+    dist = np.hypot(pts[:, 0] - center[0], pts[:, 1] - center[1])
+    assert np.abs(dist - radius).max() < 1.5
+    assert lines[0].length() > 0.9 * 2 * np.pi * radius  # most of the circle
+
+
+def test_input_validation():
+    corr = ridge(SHAPE, [(30, 20)])
+    index, dirs = x_aligned()
+    with pytest.raises(ValueError, match="same 3-D shape"):
+        trace_lines(corr[:-1], index, dirs, params(), 1.0)
+    with pytest.raises(ValueError, match="outside directions"):
+        trace_lines(corr, index + 1, dirs, params(), 1.0)
+    with pytest.raises(ValueError, match="search_cone_angle"):
+        trace_lines(corr, index, dirs, params(search_cone_angle=200), 1.0)
+    with pytest.raises(ValueError, match="shorter than one voxel"):
+        trace_lines(corr, index, dirs, params(search_cone_length=0.5), 1.0)
+
+
+def test_spatial_graph_export(tmp_path):
+    corr = ridge(SHAPE, [(20, 20), (40, 20)])
+    lines = trace_lines(corr, *x_aligned(), params(), voxel_size=2.0)
+    graph = lines_to_spatial_graph(
+        lines, origin=[10, 20, 30], voxel_size=2.0, units="nm"
+    )
+    write_spatial_graph(tmp_path / "lines.am", graph)
+    back = read_spatial_graph(tmp_path / "lines.am")
+    assert len(back.edges) == 2
+    expected = np.array([10, 20, 30]) + 2.0 * lines[0].points
+    np.testing.assert_allclose(back.edge_points(0), expected, atol=1e-4)
+    np.testing.assert_allclose(
+        back.edge_attributes["CurvedLength"][0], lines[0].length(2.0), rtol=1e-6
+    )
+
+
+@pytest.mark.gpu
+def test_gpu_matches_cpu():
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA not available")
+    corr = ridge(SHAPE, [(20, 20), (40, 25)])
+    cpu = trace_lines(corr, *x_aligned(), params(), 1.0, device="cpu")
+    gpu = trace_lines(corr, *x_aligned(), params(), 1.0, device="cuda")
+    assert len(cpu) == len(gpu)
+    for a, b in zip(cpu, gpu):
+        np.testing.assert_array_equal(a.points, b.points)
+        np.testing.assert_allclose(a.quality, b.quality, rtol=1e-5)
+
+
+# --- Amira reference data --------------------------------------------------------
+
+# Parameters in each dataset's file units (tutorial files are 10x mislabeled).
+REFERENCE = {
+    "microtubules_tutorial": (
+        "MicrotubuleExample",
+        TraceParameters(68, 45, 500, 0.3, 37, 0.1, 140, 0),
+    ),
+    "synapse_mts_p12": (
+        "0615D166YP12_bin2.rec",
+        TraceParameters(70, 55, 150, 0.3, 20, 0.1, 25, 360),
+    ),
+}
+
+
+@pytest.mark.parametrize("dataset", sorted(REFERENCE))
+def test_matches_amira_reference(amira_reference, dataset):
+    stem, p = REFERENCE[dataset]
+    d = amira_reference / dataset
+    corr = read_lattice(d / f"{stem}.CorrelationField.am")
+    orient = read_lattice(d / f"{stem}.OrientationField.am")
+    amira = read_spatial_graph(d / f"{stem}.CorrelationLines.am")
+    vs = float(corr.voxel_size[0])
+
+    lines = trace_lines(corr.data, orient.data, orientation_code_table(), p, vs)
+    ours = [corr.origin + vs * line.points for line in lines]
+    ref = [amira.edge_points(e) for e in range(len(amira.edges))]
+
+    assert len(ours) == len(ref)
+    rates = match_rates(ours, ref, radius=2 * vs, spacing=0.25 * vs)
+    assert rates.false_positive_rate < 0.03
+    assert rates.false_negative_rate < 0.03
+
+    # Most lines are reproduced point for point, with Amira's quality values.
+    q = amira.point_attributes["ContinuationQuality"]
+    exact = 0
+    for e, r in enumerate(ref):
+        for line, pts in zip(lines, ours):
+            for flip in (slice(None), slice(None, None, -1)):
+                if pts.shape == r.shape and np.allclose(pts[flip], r, atol=1e-2):
+                    exact += 1
+                    qa = q[amira.edge_offsets[e] : amira.edge_offsets[e + 1]]
+                    np.testing.assert_allclose(line.quality[flip], qa, atol=1e-3)
+    assert exact >= 0.7 * len(ref)
