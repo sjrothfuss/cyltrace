@@ -21,6 +21,9 @@ dependencies = [
     "starfile>=0.5.6",
 ]
 
+[project.scripts]
+cyltrace = "cyltrace.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
 
