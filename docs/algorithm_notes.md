@@ -90,6 +90,29 @@ line count.
    notes describe θ relative to the Z axis. Confirm against Amira's statistics
    spreadsheet.
 
+### Evidence from `data/amira_reference/microtubules_tutorial` (2026-10-27)
+
+Observations only — these narrow the OPEN items but do not close them.
+
+- **Units:** BoundingBox spacing is 11.78/voxel, header says `"nm"`, but the
+  manual (Fig. 3.56) gives 11.78 **Å**, and MT radii (100/55) only make sense in
+  Å. Tutorial values are Å labeled nm. `input.mrc` header voxel size (117.8 Å)
+  is therefore also wrong by 10×. Grid: 200 × 200 × 160, isotropic.
+- **Correlation field (OPEN 1):** stored as `byte`; range 0–124 here, one voxel
+  = 0. Seed 68 / continuation 45 are on this byte scale. Mapping from CC in
+  [-1, 1] to byte is unknown.
+- **Orientation field (OPEN 2):** stored as `ushort`. Splitting into bytes:
+  low byte ∈ {0, 5, …, 175} (5° steps, matching angular sampling 5); high byte
+  ∈ 0–180 with irregular steps. Looks like two packed angles in degrees, but
+  which is θ/φ and the axis convention are unverified. Voxels with CC = 0 hold
+  20480 (hi 80, lo 0).
+- **Spatial graph:** 15 edges, 30 vertices, 270 points; each point also stores
+  `ContinuationQuality` (byte-scale values like 45.8, 55.7). Points in the
+  first edge sit exactly on voxel centres (origin 395 + k·11.78), with
+  consecutive steps of (4, 3, 3) voxels ≈ 69 Å — relevant to OPEN 4.
+  Edge attributes include `OrientationTheta`, `OrientationPhi`,
+  `CurvedLength`, `ChordLength` (relevant to OPEN 7).
+
 ---
 
 ## Planned deviations from Amira (project goals)
