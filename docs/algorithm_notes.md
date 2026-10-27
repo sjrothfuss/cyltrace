@@ -1,8 +1,13 @@
 # Algorithm notes
 
-Sources: Rigort et al. 2012 (JSB 177:135, "the paper"), Amira User's Guide §3.8
-("the manual"), and SJR's Notion pages *Segmenting Filaments in Amira* and
-*Running Amira Filament Tracing*. Page numbers refer to the paper.
+Sources (local copies in `reference/`):
+- **[Weber]** Weber et al. 2012, JSB 178:129 — Amira's help pages cite this as
+  *the* description of both modules. Primary source for what Amira does.
+- **[Rigort]** Rigort et al. 2012, JSB 177:135 — original actin method.
+- **[Help]** Amira 2025.1 help pages `hxcylindercorrelation.html`,
+  `hxtracecorrelationlines.html`.
+- **[Manual]** Amira User's Guide §3.8; SJR's Notion pages *Segmenting
+  Filaments in Amira* and *Running Amira Filament Tracing*.
 
 Anything marked **OPEN** is not specified by the sources and must not be
 guessed in code — resolve it against Amira reference outputs or flag it as a
@@ -13,84 +18,106 @@ documented choice.
 ## Step 1 — Cylinder correlation (template matching)
 
 - Template: solid (actin, IF) or hollow (MT) cylinder of given length and
-  radius, inside a cylindrical mask of `mask radius` (p.137; manual §3.8.1.2).
-- Score: local cross-correlation normalized to [-1, 1] (Roseman 2003 fast local
-  CC), with missing-wedge correction of the template (Böhm et al. 2000) (p.137).
-- Outputs per voxel: max CC over orientations (**correlation field**) and the
-  argmax template axis (**orientation field**) (p.137; manual §3.8.1).
-- Negative CC is set to 0 before tracing (p.137).
-- Amira computes in Fourier space with periodic boundaries → artifacts within
-  half a template length of the volume edge (manual §3.8.1.5).
+  radii, embedded in a cylindrical background mask of `mask radius` [Help, Weber Fig. 1].
+- Orientations uniformly sample the **half sphere**; angular sampling 5° gives
+  ~850 orientations [Weber §2.3, Help].
+- Templates are rasterized at 2× sampling, then binned by 2 to avoid aliasing
+  [Weber §2.3].
+- Missing wedge: template → Fourier space, zero the missing wedge (single-axis)
+  or pyramid (dual-axis), → real space; then normalized [Weber §2.3, Help].
+  Amira asks only for min/max tilt and the tilt axis (a solid wedge).
+- To limit boundary artifacts, the template is computed longer (100 nm in
+  Weber) and the border cut before normalization [Weber §2.3]. **OPEN**: how
+  much longer than `Cylinder Length`.
+- Score: fast local normalized CC (Roseman 2003), normalized per voxel; CC = 0
+  where the local std < `Threshold` (default 1e-5) [Help].
+- Outputs: max CC per voxel (float, or **byte**) and argmax orientation
+  (uint32 if float, **ushort** if byte) [Help].
+- Fourier-space computation with periodic boundaries → artifacts within half a
+  template of the edge [Manual §3.8.1.5].
 
-## Step 2 — Tracing (the paper's §3.2)
+## Step 2 — Tracing
 
-Similarity of candidate voxel `x` to current base point `x0`:
+### What Amira implements [Weber §2.3, Help]
 
-    S(x, x0) = CC(x) · C(x, x0) · L(x, x0) · D(x, x0)                 (1)
+Weber's version drops Rigort's co-circularity and distance terms:
 
-    C = exp(-(β(x0) - γ(x))² / σ_C²)     co-circularity
-    L = exp(-(β(x0) + γ(x))² / σ_L²)     linearity
-    D = exp(-‖x - x0‖²     / σ_D²)       distance                     (2)
+    S(p, p_c) = C(p_c) · L(p, p_c)
+    L(p, p_c) = exp(-(β + γ) / w_o²)        ← as printed in Weber
 
-`β(x0)`, `γ(x)`: angles between the vector `x - x0` and the orientation-field
-axis at `x0` and at `x` respectively (Fig. 2B).
-(The PDF text extraction drops the minus signs; they are restored above.)
+- `p`: current last point on the line; `p_c`: candidate voxel in the search cone.
+- `C(p_c)`: correlation at the candidate.
+- `β`, `γ`: angles between `p - p_c` and the template orientation at `p` and `p_c`.
+- `w_o`: **Direction coefficient** (larger → follows curves more easily).
 
-Search cone (base `x0`, direction `d`, height `h`, opening angle `α`), derived
-from requiring `D > t1` and `L > t1` with β = α/2, γ = 0:
+Procedure:
+1. Seeds: every voxel with correlation > `C_min` (**Minimum seed correlation**).
+   Rigort processes seeds in descending correlation order.
+2. From a seed, trace in both directions along the seed's orientation.
+3. Each step: candidates are voxels in a cone with apex `p`, axis along the
+   current direction, length `d` (**Search cone Length** = *maximum step*), and
+   **full** aperture **Angle**. Candidates closer than **Minimum step size** %
+   × `d` are skipped (Weber: "at least 5 nm" with d = 50 nm → 10 %).
+4. Move to the candidate with max `S`. Stop when no candidate has
+   `S > S_min` (**Minimum continuation quality**). For a straight continuation
+   (β = γ = 0, L = 1) that reduces to `C > S_min` [Help].
+5. **Minimum distance**: new lines are not traced inside cylinders of this
+   radius around existing lines [Help].
+6. **Minimum length**: shorter lines are dropped [Help].
+7. Per-point `S` is stored as `ContinuationQuality` in the spatial graph [Help].
 
-    h² ≤ -σ_D² log(t1)                                                (4)
-    α² ≤ -4 σ_L² log(t1)                                              (5)
+Help notes that Linux and Windows give slightly different results.
+Help also lists a **Multiple Hypothesis Tracing** option (Friman et al. 2010):
+look ahead over a search tree and pick the step with the best average
+continuation quality. Not used in our reference data, but a candidate
+improvement later.
 
-Procedure (p.138):
-1. Sort voxels by CC descending. Seed = highest-CC voxel not yet masked.
-2. Trace forward and backward from the seed along ± orientation at the seed.
-3. Each step: move to the voxel in the cone with max `S(x, x0)`; stop when no
-   voxel has `S > t1`.
-4. After a line ends, add its volume to a binary mask; next seed is the next
-   highest CC.
-5. Stop when the next seed's CC < `t2`.
+### Rigort's fuller formulation (for reference)
 
-Output: per line, an ordered point sequence (polyline centerline).
+    S = CC(x) · C · L · D
+    C = exp(-(β - γ)² / σ_C²),  L = exp(-(β + γ)² / σ_L²),  D = exp(-‖x - x0‖² / σ_D²)
 
-Paper's actin values (p.142): σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm.
-σ_L is the most sensitive parameter. `t1` controls line length; `t2` controls
-line count.
+with cone height `h² ≤ -σ_D² log t1` and opening angle `α² ≤ -4σ_L² log t1`.
+Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm. After each line,
+its volume is added to a mask; tracing ends when the next seed's CC < `t2`.
 
-### Amira's exposed parameters (manual §3.8.2; SJR standard actin settings)
+### Parameter mapping
 
-| Amira port | Manual (MT) | SJR actin | Likely paper equivalent |
-|---|---|---|---|
-| Minimum Seed Correlation | 68 | 0.8 × field max | `t2` (**OPEN**: scale) |
-| Minimum Continuation Quality | 45 | 0.7 × field max | `t1` (**OPEN**: scale) |
-| Direction Coefficient | 0.3 | 0.3 | σ_L / π? (**OPEN**) |
-| Search Cone Length | 500 Å | 100 nm | `h` (**OPEN**: σ_D derived?) |
-| Search Cone Angle | 37° | 37° | `α` (**OPEN**: full or half angle?) |
-| Minimum Step Size (%) | 10 | 10 | **OPEN**: not in paper |
-| Minimum Distance | 140 Å | 10 nm | mask radius in step 4? (**OPEN**) |
-| Minimum Length | 0 | 70 nm | post-filter on line length (**OPEN**: curved or chord) |
+| Amira port | Weber symbol | Weber value (MT) | Tutorial | SJR actin |
+|---|---|---|---|---|
+| Minimum seed correlation | C_min | 0.27–0.33 | 68 | 0.8 × field max |
+| Minimum continuation quality | S_min | 0.18 | 45 | 0.7 × field max |
+| Direction coefficient | w_o | 0.3 | 0.3 | 0.3 |
+| Search cone Length | d (max step) | 50 nm | 50 nm | 100 nm |
+| Search cone Angle (full) | — | — | 37° | 37° |
+| Minimum step size (%) | — | 10 % (5 nm) | 10 | 10 |
+| Minimum distance | — | — | 14 nm | 10 nm |
+| Minimum length | — | — | 0 | 70 nm |
 
 ## OPEN questions for step 2
 
-1. **CC scale.** The paper says [-1, 1]; Amira thresholds such as 68/45 suggest
-   a ×100 scale. Check the exported correlation field's range.
-2. **Orientation field encoding.** Unit 3-vector? Angles? Sign convention? It is
-   an undirected axis, so β/γ must be computed sign-invariantly or with the
-   vector flipped to agree with the trace direction — the paper doesn't say which.
-3. **Parameter mapping** from Amira ports to σ_C, σ_L, σ_D, t1, t2 (table above).
-   Nothing exposes σ_C in Amira.
-4. **Candidate set.** Voxel centres only, or sub-voxel? What does "Minimum Step
-   Size (%)" exclude — candidates closer than 10 % of cone length?
-5. **Mask geometry** after a line is traced (radius; does it block seeds only,
-   or also continuation?).
-6. **Coordinate convention** of the Spatial Graph points (physical units,
-   origin, voxel centre vs corner).
-7. **φ/θ definitions** for output statistics: the paper (p.138) uses φ from the
-   Y (tilt) axis in the XY plane [0, 180] and θ from the XY plane; the Notion
-   notes describe θ relative to the Z axis. Confirm against Amira's statistics
-   spreadsheet.
+1. **Byte scale of CC.** Weber's 0.27 / 0.18 × 255 = 68.9 / 45.9, matching
+   the tutorial's 68 / 45 — strong evidence that byte ≈ CC × 255. Verify
+   (rounding? negative CC clipped to 0?).
+2. **Orientation encoding.** Packed `ushort`; decode the two angles and their
+   axis convention.
+3. **Form of L.** Weber prints `exp(-(β+γ)/w_o²)`; Rigort uses `(β+γ)²`. Also,
+   are the angles in radians? And how is the undirected orientation axis signed
+   (|cos| folding, or flipped to agree with the trace direction)?
+   Testable: recompute `S` at Amira's traced points and compare with the stored
+   `ContinuationQuality`.
+4. **Candidate set.** Voxel centres only (supported by evidence below)? Cone
+   membership measured from `p` to voxel centres?
+5. **Minimum distance semantics.** Does it block seeds only, continuation too,
+   or both? Is the exclusion volume built from line segments or from points?
+6. **Seed order and both-direction joining.** Descending CC [Rigort]? How are
+   the forward and backward halves joined?
+7. **Minimum length**: curved or chord length?
+8. **φ/θ definitions** in the output statistics: Rigort p.138 has φ from the Y
+   (tilt) axis in XY [0, 180] and θ from the XY plane; Notion notes have θ from
+   the Z axis. Check against Amira's statistics XML.
 
-### Evidence from `data/amira_reference/microtubules_tutorial` (2026-10-27)
+### Evidence from reference data (2026-10-27)
 
 Observations only — these narrow the OPEN items but do not close them.
 
@@ -99,22 +126,31 @@ Observations only — these narrow the OPEN items but do not close them.
   file units, so scale all tutorial `.am` coordinates/lengths by 0.1 for nm;
   `params.md` there is already converted. Grid: 200 × 200 × 160, isotropic.
   `synapse_mts_p12` units are correct (2.5 nm/voxel, 204 × 405 × 117).
-- **Correlation field (OPEN 1):** stored as `byte`; range 0–124 here, one voxel
-  = 0. Seed 68 / continuation 45 are on this byte scale. Mapping from CC in
-  [-1, 1] to byte is unknown.
-- **Orientation field (OPEN 2):** stored as `ushort`. Splitting into bytes:
-  low byte ∈ {0, 5, …, 175} (5° steps, matching angular sampling 5); high byte
-  ∈ 0–180 with irregular steps. Looks like two packed angles in degrees, but
-  which is θ/φ and the axis convention are unverified. Voxels with CC = 0 hold
-  20480 (hi 80, lo 0).
-- **Spatial graph:** 15 edges, 30 vertices, 270 points; each point also stores
-  `ContinuationQuality` (byte-scale values like 45.8, 55.7). Points in the
-  first edge sit exactly on voxel centres (origin 395 + k·11.78), with
-  consecutive steps of (4, 3, 3) voxels ≈ 69 Å — relevant to OPEN 4.
-  Edge attributes include `OrientationTheta`, `OrientationPhi`,
-  `CurvedLength`, `ChordLength` (relevant to OPEN 7).
+- **Correlation field (OPEN 1):** `byte`; range 0–124 (tutorial), 0–126
+  (synapse).
+- **Orientation field (OPEN 2):** `ushort`. Low byte ∈ {0, 5, …, 175} (5°
+  steps, matching angular sampling 5); high byte ∈ 0–180 with irregular steps.
+  844 distinct codes in the tutorial, matching Weber's "~850 orientations".
+  Voxels with CC = 0 hold 20480 (hi 80, lo 0).
+- **Spatial graph:** tutorial has 15 edges, 30 vertices, 270 points; each
+  point stores `ContinuationQuality` (e.g. 45.8, 55.7 — not integers, so S is
+  computed in float). Points in the first edge sit exactly on voxel centres
+  (origin 395 + k·11.78) with steps of (4, 3, 3) voxels ≈ 6.9 nm, within the
+  5–50 nm step range (OPEN 4). Edge attributes include `OrientationTheta`,
+  `OrientationPhi`, `CurvedLength`, `ChordLength` (OPEN 7, 8).
+- **Input:** `input.am` = `input.mrc` reinterpreted as uint8, for both datasets.
 
 ---
+
+## Output formats
+
+- Validation: write Amira spatial graph `.am` (ASCII) for side-by-side
+  inspection in Amira.
+- Final: cryoCAT motive list (`cryocat.core.cryomotl.Motl`) and/or a point
+  cloud (cryoCAT reads plain-text xyz via `np.loadtxt`, e.g.
+  `surfsamp.load_shapes_as_point_cloud`).
+- `.am` I/O is in-house: no reader exists in teamtomo/cryoCAT; `ahds` (PyPI)
+  fails to build on Python 3.12 and doesn't cover spatial graphs.
 
 ## Planned deviations from Amira (project goals)
 
@@ -124,6 +160,7 @@ Observations only — these narrow the OPEN items but do not close them.
 - **Quality:** missing-wedge model from the actual tilt angles (`.mdoc`, or
   estimated from the power spectrum), using a **slice-wise wedge** (one plane
   per tilt) rather than a solid wedge.
+- **Quality (candidate):** Multiple Hypothesis Tracing.
 - **Versatility:** headless CLI; no GUI dependency.
 
 Step 2 is a greedy sequential algorithm, so its GPU speed-up will come from
