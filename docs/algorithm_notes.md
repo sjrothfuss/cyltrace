@@ -94,10 +94,11 @@ line count.
 
 Observations only — these narrow the OPEN items but do not close them.
 
-- **Units:** BoundingBox spacing is 11.78/voxel, header says `"nm"`, but the
-  manual (Fig. 3.56) gives 11.78 **Å**, and MT radii (100/55) only make sense in
-  Å. Tutorial values are Å labeled nm. `input.mrc` header voxel size (117.8 Å)
-  is therefore also wrong by 10×. Grid: 200 × 200 × 160, isotropic.
+- **Units (confirmed by SJR):** the tutorial tomogram's pixel size is wrong by
+  10×: files say 11.78 nm/voxel, truth is 1.178 nm (11.78 Å). Amira computed in
+  file units, so scale all tutorial `.am` coordinates/lengths by 0.1 for nm;
+  `params.md` there is already converted. Grid: 200 × 200 × 160, isotropic.
+  `synapse_mts_p12` units are correct (2.5 nm/voxel, 204 × 405 × 117).
 - **Correlation field (OPEN 1):** stored as `byte`; range 0–124 here, one voxel
   = 0. Seed 68 / continuation 45 are on this byte scale. Mapping from CC in
   [-1, 1] to byte is unknown.
