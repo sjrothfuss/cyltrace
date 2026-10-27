@@ -5,21 +5,223 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from pathlib import Path
 
+import numpy as np
+
+from cyltrace.correlate import CylinderTemplate, cylinder_correlation
 from cyltrace.io.amira import (
+    AmiraLattice,
     orientation_code_table,
     read_lattice,
+    write_lattice,
     write_spatial_graph,
 )
 from cyltrace.trace import TraceParameters, lines_to_spatial_graph, trace_lines
+from cyltrace.wedge import MissingWedge, read_tilt_angles
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cyltrace", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    _add_correlate_parser(sub)
     _add_trace_parser(sub)
     args = parser.parse_args(argv)
     return args.func(args)
+
+
+def _add_correlate_parser(sub) -> None:
+    p = sub.add_parser(
+        "correlate",
+        help="Cylinder correlation of a tomogram (Amira Cylinder Correlation).",
+        description=(
+            "Correlate a tomogram with a solid or hollow cylinder at all "
+            "half-sphere orientations and write Amira-compatible "
+            "<prefix>.CorrelationField.am and <prefix>.OrientationField.am. "
+            "Lengths are in the unit of the input's voxel size (file units for "
+            ".am, Angstrom for .mrc)."
+        ),
+    )
+    p.add_argument("input", help="Tomogram, .am or .mrc")
+    p.add_argument("-o", "--output-prefix", required=True, help="Output prefix")
+    p.add_argument("--length", type=float, required=True, help="Cylinder length")
+    p.add_argument(
+        "--outer-radius", type=float, required=True, help="Outer cylinder radius"
+    )
+    p.add_argument(
+        "--inner-radius",
+        type=float,
+        default=0.0,
+        help="Inner radius (hollow cylinder); 0 for solid (default)",
+    )
+    p.add_argument(
+        "--mask-radius", type=float, required=True, help="Mask cylinder radius"
+    )
+    p.add_argument(
+        "--contrast",
+        choices=["bright", "dark"],
+        default="bright",
+        help="bright on dark (default) or dark on bright",
+    )
+    p.add_argument(
+        "--angular-sampling",
+        type=float,
+        default=5.0,
+        help="Orientation step, degrees (default 5)",
+    )
+    p.add_argument(
+        "--min-angle-to-z",
+        type=float,
+        default=0.0,
+        help="Skip orientations within this angle of z, degrees (default 0)",
+    )
+    p.add_argument(
+        "--threshold",
+        type=float,
+        default=1e-5,
+        help="CC = 0 where local std is below this (default 1e-5)",
+    )
+    p.add_argument(
+        "--wedge",
+        choices=["none", "solid", "slices"],
+        default="none",
+        help="Missing-wedge correction: none (default), solid (Amira) or "
+        "slices (one Fourier plane per tilt; needs --tilt-angles)",
+    )
+    p.add_argument(
+        "--tilt-angles",
+        help="Tilt angles: IMOD .tlt (preferred) or SerialEM .mdoc",
+    )
+    p.add_argument(
+        "--tilt-range",
+        type=float,
+        nargs=2,
+        metavar=("MIN", "MAX"),
+        help="Tilt range in degrees for --wedge solid without --tilt-angles",
+    )
+    p.add_argument(
+        "--tilt-axis", choices=["y", "x"], default="y", help="Tilt axis (default y)"
+    )
+    p.add_argument(
+        "--mrc-bytes",
+        choices=["signed", "unsigned"],
+        help="How to read mode-0 MRC data (required for byte MRCs: the "
+        "standard says signed, IMOD and Amira write unsigned)",
+    )
+    p.add_argument(
+        "--float",
+        action="store_true",
+        help="Write float CC in [-1, 1] instead of Amira's byte scale (255 x CC)",
+    )
+    p.add_argument(
+        "--devices",
+        default="cpu",
+        help="Comma-separated torch devices, e.g. cuda:0,cuda:1 (default cpu)",
+    )
+    p.add_argument(
+        "--tile-size",
+        type=int,
+        help="Process in cubic tiles of this many voxels to bound GPU memory",
+    )
+    p.set_defaults(func=_run_correlate)
+
+
+def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
+    """Read a tomogram as an AmiraLattice (MRC voxel size in Angstrom)."""
+    if Path(path).suffix.lower() == ".am":
+        return read_lattice(path)
+    import mrcfile
+
+    with mrcfile.open(path, permissive=True) as mrc:
+        data = np.asarray(mrc.data)
+        voxel = np.array([mrc.voxel_size.x, mrc.voxel_size.y, mrc.voxel_size.z])
+        origin = np.array(
+            [mrc.header.origin.x, mrc.header.origin.y, mrc.header.origin.z]
+        )
+    if data.ndim != 3:
+        raise SystemExit(f"error: {path} is not a 3-D volume")
+    if data.dtype.itemsize == 1:
+        if mrc_bytes is None:
+            raise SystemExit(
+                "error: byte MRC; pass --mrc-bytes signed or --mrc-bytes unsigned"
+            )
+        data = data.view(np.uint8 if mrc_bytes == "unsigned" else np.int8)
+    if np.any(voxel <= 0):
+        raise SystemExit(f"error: {path} has no voxel size in its header")
+    nz, ny, nx = data.shape
+    bbox = []
+    for o, v, n in zip(origin, voxel, (nx, ny, nz)):
+        bbox += [float(o), float(o + v * (n - 1))]
+    return AmiraLattice(data, tuple(bbox), "Angstrom")
+
+
+def _run_correlate(args) -> int:
+    image = _read_volume(args.input, args.mrc_bytes)
+    voxel = image.voxel_size
+    if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
+        raise SystemExit(f"error: voxel size must be isotropic, got {voxel}")
+    template = CylinderTemplate(
+        length=args.length,
+        outer_radius=args.outer_radius,
+        mask_radius=args.mask_radius,
+        inner_radius=args.inner_radius,
+        contrast=args.contrast,
+    )
+    wedge = None
+    if args.wedge != "none":
+        if args.tilt_angles:
+            angles = tuple(float(a) for a in read_tilt_angles(args.tilt_angles))
+        elif args.wedge == "solid" and args.tilt_range:
+            angles = tuple(args.tilt_range)
+        else:
+            raise SystemExit(
+                "error: --wedge slices needs --tilt-angles; --wedge solid needs "
+                "--tilt-angles or --tilt-range"
+            )
+        wedge = MissingWedge(angles, args.tilt_axis, args.wedge)
+    devices = [d.strip() for d in args.devices.split(",") if d.strip()]
+    units = image.units or "file units"
+    print(
+        f"Volume {image.shape_xyz} (x, y, z), voxel {voxel[0]:.4g} {units}; "
+        f"wedge: {args.wedge}"
+        + (f" ({min(wedge.tilt_angles):.1f} to {max(wedge.tilt_angles):.1f} deg, "
+           f"{len(wedge.tilt_angles)} tilts, axis {wedge.tilt_axis})" if wedge else ""),
+        file=sys.stderr,
+    )  # fmt: skip
+    start = time.time()
+    result = cylinder_correlation(
+        image.data,
+        template,
+        float(voxel[0]),
+        angular_sampling=args.angular_sampling,
+        min_angle_to_z=args.min_angle_to_z,
+        std_threshold=args.threshold,
+        wedge=wedge,
+        devices=devices,
+        tile_size=args.tile_size,
+    )
+    codes = result.orientation_codes()
+    if len(set(result.orientations.codes.tolist())) != len(result.orientations):
+        raise SystemExit(
+            "error: orientations are too fine for Amira's whole-degree codes"
+        )
+    cc = result.correlation if args.float else result.correlation_bytes()
+    prefix = args.output_prefix
+    write_lattice(
+        f"{prefix}.CorrelationField.am",
+        AmiraLattice(cc, image.bounding_box, image.units),
+    )
+    write_lattice(
+        f"{prefix}.OrientationField.am",
+        AmiraLattice(codes, image.bounding_box, image.units),
+    )
+    print(
+        f"{len(result.orientations)} orientations on {devices} in "
+        f"{time.time() - start:.1f} s; max CC {result.correlation.max():.3f} -> "
+        f"{prefix}.CorrelationField.am, {prefix}.OrientationField.am",
+        file=sys.stderr,
+    )
+    return 0
 
 
 def _add_trace_parser(sub) -> None:

@@ -21,6 +21,10 @@ dependencies = [
     "torch>=2.4",
     "mrcfile>=1.5.0",
     "starfile>=0.5.6",
+    "mdocfile>=0.2.3",
+    "torch-fourier-slice>=0.6.0",
+    # torch-fourier-slice 0.6.0 imports torch_ctf without declaring it.
+    "torch-ctf>=0.6.0",
 ]
 
 [project.scripts]

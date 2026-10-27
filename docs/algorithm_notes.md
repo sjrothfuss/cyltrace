@@ -17,24 +17,76 @@ documented choice.
 
 ## Step 1 — Cylinder correlation (template matching)
 
+### Sources
+
 - Template: solid (actin, IF) or hollow (MT) cylinder of given length and
   radii, embedded in a cylindrical background mask of `mask radius` [Help, Weber Fig. 1].
-- Orientations uniformly sample the **half sphere**; angular sampling 5° gives
-  ~850 orientations [Weber §2.3, Help].
-- Templates are rasterized at 2× sampling, then binned by 2 to avoid aliasing
-  [Weber §2.3].
-- Missing wedge: template → Fourier space, zero the missing wedge (single-axis)
-  or pyramid (dual-axis), → real space; then normalized [Weber §2.3, Help].
-  Amira asks only for min/max tilt and the tilt axis (a solid wedge).
-- To limit boundary artifacts, the template is computed longer (100 nm in
-  Weber) and the border cut before normalization [Weber §2.3]. **OPEN**: how
-  much longer than `Cylinder Length`.
-- Score: fast local normalized CC (Roseman 2003), normalized per voxel; CC = 0
-  where the local std < `Threshold` (default 1e-5) [Help].
-- Outputs: max CC per voxel (float, or **byte**) and argmax orientation
-  (uint32 if float, **ushort** if byte) [Help].
-- Fourier-space computation with periodic boundaries → artifacts within half a
-  template of the edge [Manual §3.8.1.5].
+- Orientations uniformly sample the **half sphere**; 5° gives ~850 [Weber §2.3, Help].
+- Templates rasterized at 2× sampling, then binned by 2 [Weber §2.3].
+- Missing wedge: template → Fourier space, zero the missing wedge (single
+  axis) or pyramid (dual axis) → real space; then normalized. To limit
+  boundary artifacts the template is computed longer ("100 nm" in Weber) and
+  the border cut before normalization [Weber §2.3].
+- Score: Roseman (2003) fast local CC, normalized per voxel; CC = 0 where the
+  local std < `Threshold` (default 1e-5) [Help].
+- Outputs: max CC per voxel (float or byte) and argmax orientation [Help].
+
+### Verified behaviour (implemented in `cyltrace.correlate`, `cyltrace.wedge`)
+
+Checked per orientation against Amira's fields: at voxels where Amira's argmax
+is orientation *k*, our CC for *k* must equal Amira's stored value
+(2026-10-27). Away from the border (half a template), our full run gives:
+
+| | tutorial (no MW) | synapse (solid wedge ±60°) |
+|---|---|---|
+| byte CC within ±1 of Amira | 99.7 % | 96 % |
+| same orientation code (C > C_min) | 97.7 % | 95 % |
+| traced lines on our fields vs Amira's | 14 vs 15, FPR/FNR 2.2/2.5 % | 7 vs 7, FPR/FNR 0.9/0.3 % |
+
+- **Template**: wall = fraction of 2×2×2 sub-samples (offsets ±¼ voxel) with
+  `inner ≤ ρ ≤ outer` and `|s| ≤ L/2`; value 1 (bright) or −1 (dark); 0
+  elsewhere. Binary mask sampled at **voxel centres** (`ρ ≤ mask radius`,
+  `|s| ≤ L/2`). Alternatives fit worse (rms bytes): mask binned and
+  thresholded at ½ 0.79 or at ⅝ 0.78, fractional mask weights 0.98, vs 0.49.
+  Radii are pinned to well under ½ voxel (±½ voxel → rms 2–5).
+- **Score**: `CC(x) = Σ T'(y) I(x+y) / (N σ_I(x))`, `T'` standardized under
+  the mask; byte = `clip(round(255·CC), 0, 255)` (round fits better than floor
+  or ×256). Residual vs Amira ~0.3 byte rms beyond quantization.
+- **Orientations**: rings at latitude `lo = 0, 5, …, 175` (code low byte; 90
+  = pole; `lo > 90` mirrors `180 − lo` to the other hemisphere), azimuths
+  `k · 5°/cos(lat)` in `[0°, 180°)`, stored rounded to whole degrees (high
+  byte). This reproduces Amira's 844 codes exactly except one: Amira's
+  (lo 120, hi 180) is the same axis as (lo 60, hi 0) — a float-rounding
+  duplicate — so we have 843. The CC uses the exact (unrounded) azimuth,
+  which fits slightly better (0.79 vs 0.83 rms).
+- **Missing wedge (Amira, solid)**: template rasterized with length
+  `wedge_extension × L` in its own box, Fourier components outside the tilt
+  range removed, cropped to the mask box, then standardized. On synapse:
+  rms 12.9 bytes without wedge → 0.46 with it (the no-wedge floor).
+- **Boundary**: periodic wrap fits Amira best but not exactly (rms ~4.4 bytes
+  within 12 voxels of a face vs 0.5 inside; mean-, zero-, mirror- and
+  end-padding are worse). We use periodic; values within half a template of
+  the border are unreliable in both (Amira manual §3.8.1.5).
+- **Threshold**: applied to the local std in input intensity units.
+
+### Missing-wedge convention (verified on synapse_mts_p12)
+
+The tilt axis of IMOD-reconstructed, Z-thin volumes is y (power spectrum shows
+the wedge in the k_x–k_z plane only). Tilt angle α samples the Fourier plane
+containing the tilt axis and the direction `(cos α, sin α)` in `(k_x, k_z)`:
+the measured sampled range, −57.5° to +52.5°, matches the aligned `.tlt`
+(−53.8° to +50.5°) and not its mirror. For tilt axis x the analogous sign is
+unverified.
+
+**Slice-wise wedge** (project goal): one central plane per tilt, inserted with
+`torch_fourier_slice.insert_central_slices_rfft_3d` (1 Fourier voxel thick,
+weights clipped to 1). Planes overlap at low frequency and leave gaps at high
+frequency; for 2° steps in a ~100-voxel box the gaps start near 0.3
+cycles/voxel, where cylinder templates have little power. The larger effect on
+real data is using the true, asymmetric tilt range: on synapse, our fields with
+the `.tlt` wedge trace 8 lines (slices) / 9 (solid) vs 7 with Amira's ±60°,
+recovering all of Amira's lines (FNR 0.1 %). Whether the extra lines are real
+is for visual inspection.
 
 ## Step 2 — Tracing
 
@@ -117,9 +169,7 @@ Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm.
 
 ## OPEN questions
 
-1. **Byte scale of CC.** Weber's 0.27 / 0.18 × 255 = 68.9 / 45.9 matches the
-   tutorial's 68 / 45 → byte ≈ CC × 255 (rounding, clipping unverified).
-   Matters for step 1, not for tracing Amira fields.
+1. ~~Byte scale of CC~~ — resolved: byte = clip(round(255·CC), 0, 255).
 2. ~~Direction coefficient scaling~~ — resolved: k = 1/(π·w)², verified at
    w = 0.1, 0.3, 0.5.
 3. **Minimum distance during continuation** — implemented as blocking; unverified.
@@ -128,6 +178,13 @@ Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm.
 5. **φ/θ definitions** in Amira's output statistics: Rigort p.138 has φ from the
    Y (tilt) axis in XY [0, 180] and θ from the XY plane; Notion notes have θ
    from the Z axis. Check against Amira's statistics XML before exporting them.
+6. **Wedge template extension**: fitted `wedge_extension` = 5/3 × length on one
+   dataset (flat optimum 1.6–1.8 × for L = 150 nm); 5/3 also turns Weber's
+   60 nm cylinder into his "100 nm". A rule of L + 100 nm fits synapse equally
+   but not Weber. An Amira run with MW on and a different cylinder length
+   would decide.
+7. **Amira's border handling** (see above) — not reproduced.
+8. **Tilt axis x sign** — by analogy with y, unverified.
 
 ### Evidence from reference data (2026-10-27)
 
@@ -167,14 +224,22 @@ Observations only — these narrow the OPEN items but do not close them.
 
 ## Planned deviations from Amira (project goals)
 
-- **Speed:** multi-GPU correlation; cache rotated cylinder templates.
-- **Speed/quality:** optional restriction of the angular search (e.g. skip
-  orientations near the Z axis).
-- **Quality:** missing-wedge model from the actual tilt angles (`.mdoc`, or
-  estimated from the power spectrum), using a **slice-wise wedge** (one plane
-  per tilt) rather than a solid wedge.
+- **Speed:** multi-GPU correlation — *done* (orientations or tiles split
+  across devices; tiles sized automatically to free GPU memory).
+- **Speed:** cache cylinder templates — *not needed as a separate cache*:
+  rasterizing one template on the GPU costs a few ms, vs ~0.1 s of FFT work
+  per orientation on a 90 M-voxel block; wedge weights are computed once per
+  device. Revisit if template construction becomes expensive.
+- **Speed/quality:** restricted angular search — *done* (`min_angle_to_z`).
+- **Quality:** missing wedge from the actual tilt angles (`.tlt`/`.mdoc`) as a
+  **slice-wise wedge** — *done* (`--wedge slices`). Estimating the tilt range
+  from the power spectrum — *not yet*; the angular power profile used to
+  verify the sign convention (k_x–k_z plane, half-max edges) is the starting
+  point.
+- **Quality (candidate):** valid-region normalization at the volume border
+  instead of periodic wrap.
 - **Quality (candidate):** Multiple Hypothesis Tracing.
-- **Versatility:** headless CLI; no GUI dependency.
+- **Versatility:** headless CLI — *done* (`cyltrace correlate`, `cyltrace trace`).
 
 Step 2 is a greedy sequential algorithm, so its GPU speed-up will come from
 batching the similarity evaluation inside each cone, not from multi-GPU.

@@ -22,6 +22,8 @@ Never resolve an OPEN item by assumption — check Amira reference data, or ask.
 
 - `src/cyltrace/` — library code (all logic lives here)
   - `io/amira.py` — AmiraMesh lattices + spatial graphs; Amira orientation-code decoding
+  - `correlate.py` — step 1 cylinder correlation (`cylinder_correlation`, `CylinderTemplate`, Amira-compatible orientations)
+  - `wedge.py` — missing-wedge models (solid, slice-wise via torch-fourier-slice), tilt-angle reading
   - `trace.py` — step 2 tracer (`trace_lines`, `TraceParameters`, `lines_to_spatial_graph`)
   - `evaluate.py` — Weber FPR/FNR point-matching between line sets
 - `tests/` — pytest; mark GPU tests `@pytest.mark.gpu`

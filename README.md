@@ -7,10 +7,12 @@ method of Rigort et al. (2012, *J. Struct. Biol.* 177:135–144) and Weber et al
 
 `cyltrace` is a working name.
 
-**Status:** tracing (step 2) reproduces Amira's `Trace Correlation Lines` on
-reference data. Cylinder correlation (step 1) is not implemented yet — use
-Amira's correlation and orientation fields as input. See
-[docs/algorithm_notes.md](docs/algorithm_notes.md).
+**Status:** both steps reproduce Amira on reference data — cylinder
+correlation (`cyltrace correlate`) and line tracing (`cyltrace trace`) — and
+run headless on multiple GPUs. Beyond Amira: a slice-wise missing wedge from
+the actual tilt angles, and an optional restricted orientation search. See
+[docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and
+what is still open.
 
 ## Install
 
@@ -21,10 +23,34 @@ conda create -n cyltrace python=3.12 pip
 /path/to/envs/cyltrace/bin/python -m pip install -e ".[dev]"
 ```
 
-## Trace lines from Amira fields (headless)
+## Cylinder correlation (headless)
 
-Export `*.CorrelationField` and `*.OrientationField` from Amira's Cylinder
-Correlation module as uncompressed AmiraMesh, then:
+```bash
+cyltrace correlate tomo.rec -o tomo --mrc-bytes signed \
+    --length 1500 --outer-radius 140 --inner-radius 86 --mask-radius 190 \
+    --contrast dark \
+    --wedge slices --tilt-angles tomo_fid.tlt --tilt-axis y \
+    --devices cuda:0,cuda:1,cuda:2,cuda:3
+```
+
+writes `tomo.CorrelationField.am` (byte, 255 × CC; `--float` for raw CC) and
+`tomo.OrientationField.am` (Amira orientation codes). Lengths are in the unit
+of the input's voxel size (Angstrom for MRC). Options:
+
+- `--wedge none|solid|slices`: no correction, Amira's solid wedge
+  (`--tilt-range MIN MAX` or `--tilt-angles`), or one Fourier plane per tilt
+  (`--tilt-angles`: IMOD `.tlt` preferred — it includes the alignment angle
+  offset and omits excluded views — or SerialEM `.mdoc`).
+- `--min-angle-to-z DEG`: skip cylinder axes within DEG of z (faster; such
+  filaments are mostly lost in the missing wedge anyway).
+- `--mrc-bytes signed|unsigned`: required for byte (mode 0) MRCs.
+- Large volumes are tiled automatically to fit GPU memory (`--tile-size` to
+  override); results do not depend on tiling.
+
+## Trace lines (headless)
+
+Input: the fields from `cyltrace correlate`, or Amira's Cylinder Correlation
+output saved as uncompressed AmiraMesh.
 
 ```bash
 cyltrace trace \

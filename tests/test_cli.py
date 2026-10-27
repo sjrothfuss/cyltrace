@@ -42,3 +42,76 @@ def test_trace_command_rejects_float_orientation(tmp_path):
     _write_fields(tmp_path, orientation_dtype=np.float32)
     with pytest.raises(SystemExit, match="ushort"):
         main(_args(tmp_path))
+
+
+# --- correlate ------------------------------------------------------------------
+
+
+def _tube_mrc(path, dtype=np.float32):
+    import mrcfile
+
+    z, y, x = np.indices((32, 40, 48))
+    rho = np.sqrt((y - 19.5) ** 2 + (z - 15.5) ** 2)
+    vol = ((rho >= 2) & (rho <= 4)).astype(dtype) * (100 if dtype != np.float32 else 1)
+    with mrcfile.new(path, overwrite=True) as mrc:
+        mrc.set_data(vol)
+        mrc.voxel_size = 10.0  # Angstrom
+    return vol
+
+
+def _correlate_args(tmp_path, src, *extra):
+    return [
+        "correlate", str(src), "-o", str(tmp_path / "out"),
+        "--length", "160", "--outer-radius", "40", "--inner-radius", "20",
+        "--mask-radius", "60", "--angular-sampling", "15", *extra,
+    ]  # fmt: skip
+
+
+def test_correlate_then_trace(tmp_path, capsys):
+    _tube_mrc(tmp_path / "tomo.mrc")
+    assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc")) == 0
+    from cyltrace.io.amira import read_lattice
+
+    cc = read_lattice(tmp_path / "out.CorrelationField.am")
+    codes = read_lattice(tmp_path / "out.OrientationField.am")
+    assert cc.data.dtype == np.uint8 and codes.data.dtype == np.uint16
+    np.testing.assert_allclose(cc.voxel_size, 10.0)
+    assert cc.data[16, 20, 24] > 0.5 * 255
+    assert main(
+        [
+            "trace",
+            "--correlation", str(tmp_path / "out.CorrelationField.am"),
+            "--orientation", str(tmp_path / "out.OrientationField.am"),
+            "-o", str(tmp_path / "lines.am"),
+            "--min-seed", "150", "--min-continuation", "100",
+            "--cone-length", "80", "--min-distance", "60",
+        ]
+    ) == 0  # fmt: skip
+    graph = read_spatial_graph(tmp_path / "lines.am")
+    assert len(graph.edges) == 1
+    pts = graph.edge_points(0)
+    assert np.ptp(pts[:, 0]) > 200  # runs along x, in Angstrom
+
+
+def test_correlate_wedge_and_float_output(tmp_path):
+    _tube_mrc(tmp_path / "tomo.mrc")
+    tlt = tmp_path / "a.tlt"
+    tlt.write_text("\n".join(str(a) for a in range(-60, 61, 3)))
+    args = _correlate_args(
+        tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices", "--tilt-angles",
+        str(tlt), "--float",
+    )  # fmt: skip
+    assert main(args) == 0
+    from cyltrace.io.amira import read_lattice
+
+    cc = read_lattice(tmp_path / "out.CorrelationField.am").data
+    assert cc.dtype == np.float32 and cc.max() <= 1.0
+
+
+def test_correlate_argument_errors(tmp_path):
+    _tube_mrc(tmp_path / "bytes.mrc", dtype=np.int8)
+    with pytest.raises(SystemExit, match="mrc-bytes"):
+        main(_correlate_args(tmp_path, tmp_path / "bytes.mrc"))
+    _tube_mrc(tmp_path / "tomo.mrc")
+    with pytest.raises(SystemExit, match="tilt-angles"):
+        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
