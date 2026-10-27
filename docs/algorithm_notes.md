@@ -149,13 +149,9 @@ Observations only — these narrow the OPEN items but do not close them.
 - Final: cryoCAT motive list (`cryocat.core.cryomotl.Motl`) and/or a point
   cloud (cryoCAT reads plain-text xyz via `np.loadtxt`, e.g.
   `surfsamp.load_shapes_as_point_cloud`).
-- `.am` I/O is in-house: no reader exists in teamtomo/cryoCAT; `ahds` (PyPI)
-  fails to build on Python 3.12 and doesn't cover spatial graphs;
-  `strawlab/py_amira_file_reader` (last commit 2016) only recognizes AmiraMesh
-  2.0/2.1 headers (ours are 3.0), reads binary data as uint8 only (our
-  orientation field is ushort), assumes a single 3-D `define` (spatial graphs
-  have VERTEX/EDGE/POINT), uses `np.fromstring` (removed in NumPy 2), has no
-  writer, and states no license for its code.
+- `.am` I/O is in-house. Not in teamtomo/cryoCAT; `ahds` won't build on
+  Python 3.12; `strawlab/py_amira_file_reader` (2016, no license) can't read
+  AmiraMesh 3.0, non-byte binary data, or spatial graphs.
 
 ## Planned deviations from Amira (project goals)
 

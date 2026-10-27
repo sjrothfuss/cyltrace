@@ -16,6 +16,7 @@ Never resolve an OPEN item by assumption — check Amira reference data, or ask.
 - torch is the cu126 build (driver 550 supports CUDA ≤ 12.4; cu126 works via
   minor-version compatibility; cu130 does NOT). 4× RTX 2080 Ti, 11 GB each.
 - Tests: `/dataX/bash_spencer_4/miniconda3/envs/cyltrace/bin/python -m pytest`
+- Format + lint (88 cols, matches the IDE's linter): `... -m ruff format src tests && ... -m ruff check src tests`
 
 ## Layout
 
