@@ -1,0 +1,14 @@
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+*.code-workspace
+
+# Data and reference material stay local; only the READMEs are tracked
+data/**
+!data/README.md
+reference/**
+!reference/README.md

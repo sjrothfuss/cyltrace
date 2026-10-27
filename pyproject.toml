@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cyltrace"
+version = "0.0.1"
+authors = [
+    {name = "Spencer J Rothfuss", email = "spencer.j.rothfuss@Vanderbilt.edu"},
+]
+description = "GPU-accelerated cylinder correlation and filament tracing for cryo-ET (after Rigort et al. 2012)"
+readme = "README.md"
+requires-python = ">=3.11"
+# torch is listed without a CUDA variant; install the build matching the
+# local driver first (see README), otherwise pip may pull an incompatible one.
+dependencies = [
+    "numpy>=1.26",
+    "torch>=2.4",
+    "mrcfile>=1.5.0",
+    "starfile>=0.5.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: requires a CUDA device"]
