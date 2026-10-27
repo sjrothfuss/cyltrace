@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,6 +11,8 @@ authors = [
 description = "GPU-accelerated cylinder correlation and filament tracing for cryo-ET (after Rigort et al. 2012)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 # torch is listed without a CUDA variant; install the build matching the
 # local driver first (see README), otherwise pip may pull an incompatible one.
 dependencies = [

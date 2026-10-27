@@ -41,7 +41,8 @@ documented choice.
 ### Verified behaviour (implemented in `cyltrace.trace`)
 
 Reverse-engineered from the two Amira reference datasets (2026-10-27): our
-tracer reproduces the same number of lines (15, 7), 19/22 lines point for point,
+tracer reproduces the same number of lines (15, 7), 19/22 lines point for point
+(and 15/16, 14/15 for the tutorial retraced at w = 0.1, 0.5),
 and Amira's per-point `ContinuationQuality` to < 2e-4. FPR/FNR < 3 % at a
 2-voxel matching radius. Remaining differences are 1–3 voxel local detours
 (near-ties), which matter only for exact reproduction.
@@ -53,12 +54,11 @@ and Amira's per-point `ContinuationQuality` to < 2e-4. FPR/FNR < 3 % at a
 - `C(x)`: correlation field value as stored (byte scale in Amira output).
 - `β`, `γ`: angles **in radians** between the unit step `x − p` and the
   orientation axes at `p` and `x`, sign-free (`arccos |u·a|`).
-- `w`: Direction coefficient. Fit: `−ln(S/C) = 1.1258 (β+γ)²` with zero
-  residual on both datasets (w = 0.3), and 1/1.1258 = (0.3π)². So Amira's
+- `w`: Direction coefficient. Fit of `−ln(S/C) = k (β+γ)²` to Amira's stored
+  qualities gives k = 1/(π·w)² at w = 0.1, 0.3 and 0.5 (k = 10.131, 1.1258,
+  0.4053; max residual 5e-4, tutorial fields retraced by SJR). So Amira's
   `w` = Rigort's σ_L / π, the term is **squared** (Weber's printed formula
   omits the square), and there are no co-circularity or distance terms.
-  *Caveat:* both datasets used w = 0.3, so the π·w scaling is inferred from one
-  value; a run with another direction coefficient would confirm it.
 
 **Steps.**
 1. Seeds: voxels with `C > min seed correlation`, descending `C`.
@@ -120,7 +120,8 @@ Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm.
 1. **Byte scale of CC.** Weber's 0.27 / 0.18 × 255 = 68.9 / 45.9 matches the
    tutorial's 68 / 45 → byte ≈ CC × 255 (rounding, clipping unverified).
    Matters for step 1, not for tracing Amira fields.
-2. **Direction coefficient scaling** (see caveat above): confirm with w ≠ 0.3.
+2. ~~Direction coefficient scaling~~ — resolved: k = 1/(π·w)², verified at
+   w = 0.1, 0.3, 0.5.
 3. **Minimum distance during continuation** — implemented as blocking; unverified.
 4. **Minimum length**: curved or chord? All reference lines are far above the
    threshold; we use curved length.

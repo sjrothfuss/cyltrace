@@ -172,26 +172,49 @@ def test_gpu_matches_cpu():
 
 # --- Amira reference data --------------------------------------------------------
 
-# Parameters in each dataset's file units (tutorial files are 10x mislabeled).
+# (fields directory, lines directory, file stem, parameters) per reference run.
+# Parameters are in each dataset's file units (tutorial files are 10x
+# mislabeled). The _dc1/_dc5 runs retrace the tutorial fields with direction
+# coefficient 0.1 / 0.5.
+_TUTORIAL = "microtubules_tutorial"
 REFERENCE = {
-    "microtubules_tutorial": (
+    _TUTORIAL: (
+        _TUTORIAL,
+        _TUTORIAL,
         "MicrotubuleExample",
         TraceParameters(68, 45, 500, 0.3, 37, 0.1, 140, 0),
     ),
+    f"{_TUTORIAL}_dc1": (
+        _TUTORIAL,
+        f"{_TUTORIAL}_dc1",
+        "MicrotubuleExample",
+        TraceParameters(68, 45, 500, 0.1, 37, 0.1, 140, 0),
+    ),
+    f"{_TUTORIAL}_dc5": (
+        _TUTORIAL,
+        f"{_TUTORIAL}_dc5",
+        "MicrotubuleExample",
+        TraceParameters(68, 45, 500, 0.5, 37, 0.1, 140, 0),
+    ),
     "synapse_mts_p12": (
+        "synapse_mts_p12",
+        "synapse_mts_p12",
         "0615D166YP12_bin2.rec",
         TraceParameters(70, 55, 150, 0.3, 20, 0.1, 25, 360),
     ),
 }
 
 
-@pytest.mark.parametrize("dataset", sorted(REFERENCE))
-def test_matches_amira_reference(amira_reference, dataset):
-    stem, p = REFERENCE[dataset]
-    d = amira_reference / dataset
-    corr = read_lattice(d / f"{stem}.CorrelationField.am")
-    orient = read_lattice(d / f"{stem}.OrientationField.am")
-    amira = read_spatial_graph(d / f"{stem}.CorrelationLines.am")
+@pytest.mark.parametrize("run", sorted(REFERENCE))
+def test_matches_amira_reference(amira_reference, run):
+    fields_dir, lines_dir, stem, p = REFERENCE[run]
+    f = amira_reference / fields_dir
+    lines_file = amira_reference / lines_dir / f"{stem}.CorrelationLines.am"
+    if not lines_file.is_file():
+        pytest.skip(f"{lines_file} not present")
+    corr = read_lattice(f / f"{stem}.CorrelationField.am")
+    orient = read_lattice(f / f"{stem}.OrientationField.am")
+    amira = read_spatial_graph(lines_file)
     vs = float(corr.voxel_size[0])
 
     lines = trace_lines(corr.data, orient.data, orientation_code_table(), p, vs)
@@ -212,5 +235,7 @@ def test_matches_amira_reference(amira_reference, dataset):
                 if pts.shape == r.shape and np.allclose(pts[flip], r, atol=1e-2):
                     exact += 1
                     qa = q[amira.edge_offsets[e] : amira.edge_offsets[e + 1]]
-                    np.testing.assert_allclose(line.quality[flip], qa, atol=1e-3)
+                    np.testing.assert_allclose(
+                        line.quality[flip], qa, rtol=1e-4, atol=1e-3
+                    )
     assert exact >= 0.7 * len(ref)

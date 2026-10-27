@@ -63,3 +63,7 @@ lines = trace_lines(corr.data, orient.data, orientation_code_table(), params,
 
 Tests against Amira reference outputs run when `data/amira_reference/` is
 present (see [data/README.md](data/README.md)) and are skipped otherwise.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
