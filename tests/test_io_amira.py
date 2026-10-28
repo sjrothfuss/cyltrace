@@ -55,11 +55,11 @@ def _small_graph():
 
 
 @pytest.mark.parametrize(
-    "dtype", [np.uint8, np.uint16, np.int16, np.int32, np.float32, np.float64]
+    "dtype", [np.uint8, np.int8, np.uint16, np.int16, np.int32, np.float32, np.float64]
 )
 def test_lattice_round_trip(tmp_path, dtype):
     rng = np.random.default_rng(0)
-    data = (rng.random((3, 4, 5)) * 200).astype(dtype)  # (z, y, x), non-cubic
+    data = (rng.random((3, 4, 5)) * 120).astype(dtype)  # (z, y, x), non-cubic
     lattice = AmiraLattice(data=data, bounding_box=(10, 14, 20, 26, 30, 34), units="nm")
     write_lattice(tmp_path / "vol.am", lattice)
 
@@ -84,7 +84,7 @@ def test_vector_lattice_round_trip(tmp_path):
 
 
 def test_write_lattice_rejects_unsupported_dtype(tmp_path):
-    data = np.zeros((2, 2, 2), dtype=np.int8)
+    data = np.zeros((2, 2, 2), dtype=np.int64)
     with pytest.raises(ValueError, match="no AmiraMesh equivalent"):
         write_lattice(
             tmp_path / "bad.am",

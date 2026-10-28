@@ -175,7 +175,7 @@ def test_gpu_matches_cpu():
 # (fields directory, lines directory, file stem, parameters) per reference run.
 # Parameters are in each dataset's file units (tutorial files are 10x
 # mislabeled). The _dc1/_dc5 runs retrace the tutorial fields with direction
-# coefficient 0.1 / 0.5.
+# coefficient 0.1 / 0.5; _mw has its own (dual-axis wedge) fields.
 _TUTORIAL = "microtubules_tutorial"
 REFERENCE = {
     _TUTORIAL: (
@@ -195,6 +195,13 @@ REFERENCE = {
         f"{_TUTORIAL}_dc5",
         "MicrotubuleExample",
         TraceParameters(68, 45, 500, 0.5, 37, 0.1, 140, 0),
+    ),
+    f"{_TUTORIAL}_mw": (
+        f"{_TUTORIAL}_mw",
+        f"{_TUTORIAL}_mw",
+        "MicrotubuleExample",
+        # From the lines file's history (params.md there lists 500/140/0).
+        TraceParameters(68, 45, 600, 0.3, 37, 0.1, 200, 600),
     ),
     "synapse_mts_p12": (
         "synapse_mts_p12",

@@ -23,6 +23,7 @@ _DATA_MARKER = b"# Data section follows"
 # Amira type name -> numpy dtype (without byte order)
 _AMIRA_TYPES = {
     "byte": "u1",
+    "sbyte": "i1",
     "ushort": "u2",
     "short": "i2",
     "uint": "u4",

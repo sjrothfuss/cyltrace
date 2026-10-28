@@ -1,4 +1,5 @@
 import math
+from typing import NamedTuple
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from cyltrace.correlate import (
     cylinder_correlation,
     half_sphere_orientations,
     rasterize_cylinder,
+    template_half_width,
 )
 from cyltrace.evaluate import match_rates
 from cyltrace.io.amira import decode_orientation_codes, read_lattice, read_spatial_graph
@@ -192,56 +194,112 @@ def test_multi_gpu_matches_cpu():
 
 # --- Amira reference data (GPU: 843 orientations on full volumes) ----------------
 
-# (stem, template in file units, wedge, trace parameters in file units)
+
+class Ref(NamedTuple):
+    """One Amira Cylinder Correlation run; lengths in the dataset's file units."""
+
+    input: str
+    stem: str
+    template: CylinderTemplate
+    wedge: MissingWedge | None
+    within_1: float  # min fraction of interior bytes within ±1 of Amira
+    same_code: float  # min fraction of strong voxels with Amira's orientation
+    trace: TraceParameters | None = None  # from the lines file's history
+    lines: str | None = None
+    exact_lines: bool = True  # False: Amira traced a masked field (FNR only)
+    line_rates: float = 0.05  # max FPR/FNR of lines traced on our fields
+    std_threshold: float = 1e-5
+
+
+_TUT = "microtubules_tutorial/MicrotubuleExample"
+_P26 = "easymode_actin_ltp_p26/Position_26_bin2_corrected_supercrop__actin"
 REFERENCE = {
-    "microtubules_tutorial": (
-        "MicrotubuleExample",
-        CylinderTemplate(600, 100, 125, 55, "dark"),
-        None,
+    "microtubules_tutorial": Ref(
+        "microtubules_tutorial/input.am", _TUT,
+        CylinderTemplate(600, 100, 125, 55, "dark"), None, 0.95, 0.9,
         TraceParameters(68, 45, 500, 0.3, 37, 0.1, 140, 0),
+        f"{_TUT}.CorrelationLines.am",
     ),
-    "synapse_mts_p12": (
-        "0615D166YP12_bin2.rec",
+    "microtubules_tutorial_mw": Ref(
+        "microtubules_tutorial/input.am", "microtubules_tutorial_mw/MicrotubuleExample",
+        CylinderTemplate(600, 100, 125, 55, "dark"),
+        MissingWedge((-60.0, 60.0), "xy", "solid"), 0.95, 0.9,
+        TraceParameters(68, 45, 600, 0.3, 37, 0.1, 200, 600),
+        "microtubules_tutorial_mw/MicrotubuleExample.CorrelationLines.am",
+        # 600-unit steps: a ±1 byte difference can shift a step sideways by
+        # > 2 voxels (FPR 5.2 %, FNR 2.0 %; Amira's own fields: 1.9 %, 0 %).
+        line_rates=0.075,
+    ),
+    "synapse_mts_p12": Ref(
+        "synapse_mts_p12/input.am", "synapse_mts_p12/0615D166YP12_bin2.rec",
         CylinderTemplate(150, 14, 19, 8.6, "dark"),
-        MissingWedge((-60.0, 60.0), "y", "solid"),
+        MissingWedge((-60.0, 60.0), "y", "solid"), 0.95, 0.9,
         TraceParameters(70, 55, 150, 0.3, 20, 0.1, 25, 360),
+        "synapse_mts_p12/0615D166YP12_bin2.rec.CorrelationLines.am",
+        std_threshold=1e-4,  # from the fields' history
     ),
-}
+    # Thin actin templates (3-voxel radius) on smooth or sparse inputs fit
+    # less tightly: ~1.7-2.3 bytes rms per orientation vs ~0.4 for microtubules.
+    "actin_p74": Ref(
+        "actin_p74/input.am", "actin_p74/P74_psd_crop",
+        CylinderTemplate(42, 4, 6, 0, "dark"),
+        MissingWedge((-52.0, 50.0), "y", "solid"), 0.9, 0.85,
+    ),
+    "easymode_actin_ltp_p26": Ref(
+        f"{_P26}.mrc.am", _P26, CylinderTemplate(50, 4, 7, 0, "bright"), None,
+        0.8, 0.9, TraceParameters(106, 90, 60, 0.2, 37, 0.1, 8, 70),
+        "easymode_actin_ltp_p26/actin-correlation-field-masked-foo.CorrelationLines.am",
+        exact_lines=False,
+    ),
+}  # fmt: skip
 
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("dataset", sorted(REFERENCE))
 def test_matches_amira_reference(amira_reference, dataset):
     needs_cuda()
-    stem, template, wedge, trace_params = REFERENCE[dataset]
-    d = amira_reference / dataset
-    image = read_lattice(d / "input.am")
-    amira_cc = read_lattice(d / f"{stem}.CorrelationField.am").data.astype(int)
-    amira_codes = read_lattice(d / f"{stem}.OrientationField.am").data
+    ref = REFERENCE[dataset]
+    image = read_lattice(amira_reference / ref.input)
+    amira_cc = read_lattice(amira_reference / f"{ref.stem}.CorrelationField.am")
+    amira_codes = read_lattice(amira_reference / f"{ref.stem}.OrientationField.am").data
     vs = float(image.voxel_size[0])
 
     devices = [f"cuda:{i}" for i in range(torch.cuda.device_count())]
-    res = cylinder_correlation(image.data, template, vs, wedge=wedge, devices=devices)
+    res = cylinder_correlation(
+        image.data,
+        ref.template,
+        vs,
+        wedge=ref.wedge,
+        std_threshold=ref.std_threshold,
+        devices=devices,
+    )
 
     # Away from the border (Amira's border handling is not reproduced), the
     # byte correlation agrees to within 1 and the orientation code is the same.
-    b = math.ceil(math.hypot(template.length / 2, template.mask_radius) / vs) + 1
+    b = template_half_width(ref.template, vs) + 1
     inner = (slice(b, -b),) * 3
-    diff = res.correlation_bytes()[inner].astype(int) - amira_cc[inner]
-    assert np.mean(np.abs(diff) <= 1) > 0.95
-    strong = amira_cc[inner] > trace_params.min_continuation_quality
+    c = amira_cc.data[inner].astype(int)
+    diff = res.correlation_bytes()[inner].astype(int) - c
+    assert np.mean(np.abs(diff) <= 1) > ref.within_1
+    assert np.mean(np.abs(diff) <= 3) > 0.9
+    strong = c > 45
     same = res.orientation_codes()[inner][strong] == amira_codes[inner][strong]
-    assert same.mean() > 0.9
+    assert same.mean() > ref.same_code
 
+    if ref.lines is None:
+        return
     # Tracing our fields reproduces Amira's lines.
     lines = trace_lines(
         res.correlation_bytes(), res.orientation_index, res.orientations.axes,
-        trace_params, vs,
+        ref.trace, vs,
     )  # fmt: skip
-    amira = read_spatial_graph(d / f"{stem}.CorrelationLines.am")
+    amira = read_spatial_graph(amira_reference / ref.lines)
     ours = [image.origin + vs * line.points for line in lines]
-    ref = [amira.edge_points(e) for e in range(len(amira.edges))]
-    assert abs(len(ours) - len(ref)) <= 1
-    rates = match_rates(ours, ref, radius=2 * vs, spacing=0.25 * vs)
-    assert rates.false_positive_rate < 0.05
-    assert rates.false_negative_rate < 0.05
+    amira_lines = [amira.edge_points(e) for e in range(len(amira.edges))]
+    rates = match_rates(ours, amira_lines, radius=2 * vs, spacing=0.25 * vs)
+    if ref.exact_lines:
+        assert abs(len(ours) - len(amira_lines)) <= 1
+        assert rates.false_positive_rate < ref.line_rates
+        assert rates.false_negative_rate < ref.line_rates
+    else:
+        assert rates.false_negative_rate < 0.1

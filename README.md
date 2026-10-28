@@ -10,7 +10,9 @@ method of Rigort et al. (2012, *J. Struct. Biol.* 177:135–144) and Weber et al
 **Status:** both steps reproduce Amira on reference data — cylinder
 correlation (`cyltrace correlate`) and line tracing (`cyltrace trace`) — and
 run headless on multiple GPUs. Beyond Amira: a slice-wise missing wedge from
-the actual tilt angles, and an optional restricted orientation search. See
+the actual tilt angles, the missing wedge (tilt axis, its elevation, every
+tilt angle) measured from the tomogram's power spectrum, and an optional
+restricted orientation search. See
 [docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and
 what is still open.
 
@@ -22,6 +24,18 @@ conda create -n cyltrace python=3.12 pip
 /path/to/envs/cyltrace/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 /path/to/envs/cyltrace/bin/python -m pip install -e ".[dev]"
 ```
+
+## Missing wedge from the tomogram (headless)
+
+```bash
+cyltrace wedge tomo_bin2.rec --mrc-bytes signed --device cuda:0 -o tomo_est.tlt
+```
+
+measures the tilt axis, its elevation (IMOD `XAXISTILT`), the tilt range and,
+when the tilt planes are resolved, every tilt angle (to ~0.05° on IMOD
+reconstructions), writes them as a `.tlt` and prints the matching `correlate`
+options. Run it on the full, unfiltered reconstruction (denoising removes what
+it measures), then correlate any crop or filtered version of that tomogram.
 
 ## Cylinder correlation (headless)
 
@@ -40,7 +54,9 @@ of the input's voxel size (Angstrom for MRC). Options:
 - `--wedge none|solid|slices`: no correction, Amira's solid wedge
   (`--tilt-range MIN MAX` or `--tilt-angles`), or one Fourier plane per tilt
   (`--tilt-angles`: IMOD `.tlt` preferred — it includes the alignment angle
-  offset and omits excluded views — or SerialEM `.mdoc`).
+  offset and omits excluded views — SerialEM `.mdoc`, or the output of
+  `cyltrace wedge`).
+- `--tilt-axis y|x|xy` (`xy` = dual-axis) and `--axis-elevation DEG`.
 - `--min-angle-to-z DEG`: skip cylinder axes within DEG of z (faster; such
   filaments are mostly lost in the missing wedge anyway).
 - `--mrc-bytes signed|unsigned`: required for byte (mode 0) MRCs.

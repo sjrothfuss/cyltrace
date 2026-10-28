@@ -35,13 +35,23 @@ documented choice.
 
 Checked per orientation against Amira's fields: at voxels where Amira's argmax
 is orientation *k*, our CC for *k* must equal Amira's stored value
-(2026-10-27). Away from the border (half a template), our full run gives:
+(2026-10-27/28). Away from the border (half a template), our full run gives:
 
-| | tutorial (no MW) | synapse (solid wedge ±60°) |
-|---|---|---|
-| byte CC within ±1 of Amira | 99.7 % | 96 % |
-| same orientation code (C > C_min) | 97.7 % | 95 % |
-| traced lines on our fields vs Amira's | 14 vs 15, FPR/FNR 2.2/2.5 % | 7 vs 7, FPR/FNR 0.9/0.3 % |
+| | tutorial (no MW) | tutorial (dual ±60°) | synapse (y ±60°) | actin p74 (y −52/+50) | easymode actin p26 (no MW) |
+|---|---|---|---|---|---|
+| per-orientation rms (bytes) | ~0.5 | 0.38 | 0.46 | 1.7 | 2.3 |
+| byte CC within ±1 | 99.7 % | 99.99 % | 96 % | 91 % | 84 % (93 % within ±3) |
+| same orientation code (C > 45) | 97.7 % | 98.2 % | 95 % | 87 % | 93 % |
+| lines on our fields vs Amira's | 14 vs 15, FPR/FNR 2.2/2.5 % | 16 vs 16, 5.2/2.0 % | 7 vs 7, 0.9/0.3 % | — (no lines) | FNR 7.6 % (Amira traced a masked field) |
+
+The thin actin templates (radius 3 voxels, solid) fit less tightly than the
+microtubule ones, with an orientation-dependent bias (Amira higher by up to
+~2 bytes); float64 does not change it and the template dimensions are pinned
+(±⅓ voxel is worse). The inputs (NLM-smoothed p74, sparse easymode p26) make
+the CC sensitive to tiny template differences. Tracing is chaotic at this
+level: ±1-byte jitter of Amira's own field changes 4–12 % (p26) and 34–38 %
+(p74, ad-hoc thresholds) of the traced points, so the line differences above
+are at that floor (p26) or near it (p74).
 
 - **Template**: wall = fraction of 2×2×2 sub-samples (offsets ±¼ voxel) with
   `inner ≤ ρ ≤ outer` and `|s| ≤ L/2`; value 1 (bright) or −1 (dark); 0
@@ -60,9 +70,16 @@ is orientation *k*, our CC for *k* must equal Amira's stored value
   duplicate — so we have 843. The CC uses the exact (unrounded) azimuth,
   which fits slightly better (0.79 vs 0.83 rms).
 - **Missing wedge (Amira, solid)**: template rasterized with length
-  `wedge_extension × L` in its own box, Fourier components outside the tilt
-  range removed, cropped to the mask box, then standardized. On synapse:
-  rms 12.9 bytes without wedge → 0.46 with it (the no-wedge floor).
+  `wedge_extension × L` (5/3) in its own tight box, Fourier components outside
+  the tilt range removed, cropped to the mask box, then standardized. On
+  synapse: rms 12.9 bytes without wedge → 0.46 with it (the no-wedge floor).
+  The 5/3 rule holds at L = 600 file units (51 voxels, tutorial), 150 nm (60
+  voxels, synapse) and 42 nm (32 voxels, p74): per-orientation optima
+  1.5–1.7 everywhere; L + 100 units would be 1.17 × on the tutorial (rms 1.44
+  vs 0.38). Padding the long template's box makes the fit worse.
+- **Dual-axis (Amira "dual-tilt", `tiltAxis 2`)**: union of the x- and y-tilt
+  sampled sets with the same angles (rms 0.38 vs 3.6 / 8.3 for x / y only).
+  Amira's `tiltAxis` codes: 1 = y, 2 = dual (0 presumably x).
 - **Boundary**: periodic wrap fits Amira best but not exactly (rms ~4.4 bytes
   within 12 voxels of a face vs 0.5 inside; mean-, zero-, mirror- and
   end-padding are worse). We use periodic; values within half a template of
@@ -75,8 +92,16 @@ The tilt axis of IMOD-reconstructed, Z-thin volumes is y (power spectrum shows
 the wedge in the k_x–k_z plane only). Tilt angle α samples the Fourier plane
 containing the tilt axis and the direction `(cos α, sin α)` in `(k_x, k_z)`:
 the measured sampled range, −57.5° to +52.5°, matches the aligned `.tlt`
-(−53.8° to +50.5°) and not its mirror. For tilt axis x the analogous sign is
-unverified.
+(−53.8° to +50.5°) and not its mirror. Confirmed on p74 (Amira's −52/+50
+fits at rms 1.7, the mirror +52/−50 at 4.9). For tilt axis x the analogous
+sign is unverified.
+
+**Axis elevation.** IMOD's `XAXISTILT` tips the tilt axis out of the xy plane;
+in volumes rotated to Z = thickness the whole sampling geometry is rotated
+about x by θ = `XAXISTILT` (power spectra of p12/p74/p26: −4.12/+0.58/+5.18°
+vs `XAXISTILT` −4.21/+0.62/+5.09). `MissingWedge.axis_elevation` models it;
+Amira does not. On the synapse crop it barely changes the CC of a 28 nm
+microtubule template (mean CC on Amira's lines 0.395 with and without).
 
 **Slice-wise wedge** (project goal): one central plane per tilt, inserted with
 `torch_fourier_slice.insert_central_slices_rfft_3d` (1 Fourier voxel thick,
@@ -178,13 +203,14 @@ Rigort's actin values: σ_C = 0.05π, σ_L = 0.3π, σ_D = 40 nm.
 5. **φ/θ definitions** in Amira's output statistics: Rigort p.138 has φ from the
    Y (tilt) axis in XY [0, 180] and θ from the XY plane; Notion notes have θ
    from the Z axis. Check against Amira's statistics XML before exporting them.
-6. **Wedge template extension**: fitted `wedge_extension` = 5/3 × length on one
-   dataset (flat optimum 1.6–1.8 × for L = 150 nm); 5/3 also turns Weber's
-   60 nm cylinder into his "100 nm". A rule of L + 100 nm fits synapse equally
-   but not Weber. An Amira run with MW on and a different cylinder length
-   would decide.
+6. ~~Wedge template extension~~ — resolved: 5/3 × L at three cylinder lengths.
 7. **Amira's border handling** (see above) — not reproduced.
-8. **Tilt axis x sign** — by analogy with y, unverified.
+8. **Tilt axis x sign** — by analogy with y, unverified (all data are y-tilt).
+9. **Actin template residual** — 1.7–2.3 bytes rms per orientation on the
+   actin datasets vs ≤ 0.5 for microtubules; cause not found (see above).
+
+Resolved 2026-10-28: item 6 (wedge template extension = 5/3 × L, see
+"Missing wedge" above).
 
 ### Evidence from reference data (2026-10-27)
 
@@ -209,6 +235,24 @@ Observations only — these narrow the OPEN items but do not close them.
   `OrientationPhi`, `CurvedLength`, `ChordLength`.
 - **Input:** `input.am` = `input.mrc` reinterpreted as uint8, for both datasets.
 
+### Reference data added 2026-10-28
+
+- `microtubules_tutorial_mw`: tutorial input, dual-tilt ±60° wedge. Its
+  `params.md` lists the tracing parameters of the original run; the lines
+  file's history has the real ones: cone length 600, min distance 200, min
+  length 600 (file units). Read parameters from the `.am` history
+  (`Parameter:...`), not `params.md`.
+- `synapse_mts_p12`: the fields' history has `threshold 1e-4` (not the
+  default 1e-5); `params.md` does not list it.
+- `actin_p74`: NLM-filtered crop (441 × 401 × 291, 1.32 nm), y-tilt −52/+50
+  (the acquisition range; IMOD's aligned range is −46.2/+47.9 after cutting
+  views 1–3 and 52). Fields only.
+- `easymode_actin_ltp_p26`: input is an easymode actin prediction (`sbyte`,
+  mostly 0) from an IsoNet-corrected tomogram; no wedge. Lines were traced on
+  a masked field (not provided), so only their false-negative rate is
+  meaningful. The raw tomogram is
+  `20210726_Neurons_cLTP&control@Vandy/0728021_..._1-3_control_LTP/p26_rec_synapse_receptor?/`.
+
 ---
 
 ## Output formats
@@ -222,6 +266,42 @@ Observations only — these narrow the OPEN items but do not close them.
   Python 3.12; `strawlab/py_amira_file_reader` (2016, no license) can't read
   AmiraMesh 3.0, non-byte binary data, or spatial graphs.
 
+## Missing wedge from the power spectrum (`cyltrace.wedge_estimate`)
+
+Each tilt contributes one central plane to the tomogram's Fourier transform.
+Averaging |F|² over full-depth tiles and binning log power by the direction
+angle in the plane perpendicular to the tilt axis gives a profile with a
+plateau (sampled), a floor (missing wedge) and, where the planes are resolved,
+one peak per tilt. Steps and thresholds are in the module docstring.
+
+Validated against IMOD's aligned `.tlt` on three raw tomograms (bin2, 1.32 nm;
+and their full-resolution 0.66 nm reconstructions):
+
+| | axis | elevation (XAXISTILT) | range (.tlt range) | tilts found | rms error | spurious |
+|---|---|---|---|---|---|---|
+| p12 bin2 | y | −4.12 (−4.21) | −54.4/+51.1 (−53.8/+50.5) | 51/53 | 0.048° | 0 |
+| p74 bin2 | y | +0.58 (+0.62) | −46.9/+48.6 (−46.2/+47.9) | 48/48 | 0.023° | 0 |
+| p26 bin2 | y | +5.18 (+5.09) | −53.9/+48.1 (−53.3/+47.2) | 51/51 | 0.019° | 0 |
+| full-resolution (all three) | y | same | same ± 0.5° | 51/53, 48/48, 51/51 | ≤ 0.045° | 0 |
+
+p12's missed views are +50.27/+50.45 (0.18° apart, unresolvable). Range edges
+lie 0–1.2° outside the outermost views. Elevation matters: without it the
+p26 planes smear out near 0° (the smear ∝ cos α).
+
+Limits: NLM-denoised crops lose the resolved planes (p12 crop: range
+−54.9/+51.4 and elevation −4.5°, no angles; p74 crop: no sharp edge →
+error), so estimate on the raw reconstruction and pass the `.tlt` to
+`correlate`. The easymode prediction (IsoNet-corrected source) correctly has
+no wedge. Dual-axis detection (both axes show sharp edges) is checked only on
+the tutorial (±60° on both axes, matching the Amira setting). Peaks closer
+than 1.5 lattice steps at the band centre are merged (lattice artifacts near
+0° otherwise appear in small boxes).
+
+With the estimated slice-wise wedge, the mean CC on Amira's synapse lines
+rises from 0.372 (Amira's ±60° solid) to 0.395 (`.tlt` slices: 0.391).
+
+---
+
 ## Planned deviations from Amira (project goals)
 
 - **Speed:** multi-GPU correlation — *done* (orientations or tiles split
@@ -232,10 +312,10 @@ Observations only — these narrow the OPEN items but do not close them.
   device. Revisit if template construction becomes expensive.
 - **Speed/quality:** restricted angular search — *done* (`min_angle_to_z`).
 - **Quality:** missing wedge from the actual tilt angles (`.tlt`/`.mdoc`) as a
-  **slice-wise wedge** — *done* (`--wedge slices`). Estimating the tilt range
-  from the power spectrum — *not yet*; the angular power profile used to
-  verify the sign convention (k_x–k_z plane, half-max edges) is the starting
-  point.
+  **slice-wise wedge** — *done* (`--wedge slices`).
+- **Quality/versatility:** missing wedge **estimated from the tomogram's power
+  spectrum** — *done* (`cyltrace wedge`, `cyltrace.wedge_estimate`); see
+  below.
 - **Quality (candidate):** valid-region normalization at the volume border
   instead of periodic wrap.
 - **Quality (candidate):** Multiple Hypothesis Tracing.

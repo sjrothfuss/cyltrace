@@ -115,3 +115,33 @@ def test_correlate_argument_errors(tmp_path):
     _tube_mrc(tmp_path / "tomo.mrc")
     with pytest.raises(SystemExit, match="tilt-angles"):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
+
+
+def test_wedge_command_writes_tilt_angles(tmp_path, capsys):
+    import mrcfile
+    import torch
+
+    from cyltrace.wedge import MissingWedge, wedge_weights
+
+    tilts = np.arange(-52.0, 46.0, 4.0)
+    g = torch.Generator().manual_seed(0)
+    noise = torch.randn((128, 128, 128), generator=g)
+    w = wedge_weights(MissingWedge(tuple(tilts), "y", "slices", 3.0), noise.shape)
+    vol = torch.fft.irfftn(torch.fft.rfftn(noise) * w, s=noise.shape).numpy()
+    with mrcfile.new(tmp_path / "tomo.mrc") as mrc:
+        mrc.set_data(vol.astype(np.float32))
+        mrc.voxel_size = 10.0
+    out = tmp_path / "est.tlt"
+    assert main(["wedge", str(tmp_path / "tomo.mrc"), "-o", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "tilt axis:       y" in text and "--axis-elevation 3" in text
+    found = np.loadtxt(out)
+    assert np.abs(found[:, None] - tilts[None]).min(1).max() < 0.5
+
+    # The estimate feeds correlate's wedge options.
+    _tube_mrc(tmp_path / "small.mrc")
+    args = _correlate_args(
+        tmp_path, tmp_path / "small.mrc", "--wedge", "slices", "--tilt-angles",
+        str(out), "--axis-elevation", "3",
+    )  # fmt: skip
+    assert main(args) == 0

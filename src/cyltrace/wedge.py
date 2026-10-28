@@ -6,7 +6,14 @@ projection at tilt angle α samples the central Fourier plane that contains the
 tilt axis and the direction ``(cos α, sin α)`` in the ``(k_a, k_z)`` plane,
 where ``k_a`` is the frequency along the axis perpendicular to the tilt axis
 (``k_x`` for tilt axis y, ``k_y`` for tilt axis x). The sign for tilt axis x is
-by analogy and unverified.
+by analogy and unverified. A dual-axis tomogram (``tilt_axis="xy"``) samples
+the union of the two single-axis sets, with the same angles about both axes.
+
+``axis_elevation`` θ tips the tilt axis out of the xy plane towards +z (the
+whole geometry rotates about the other in-plane axis), as IMOD's
+``XAXISTILT`` does: in IMOD volumes rotated to Z = thickness, θ equals
+``XAXISTILT`` (measured from the power spectra of three tomograms with
+``cyltrace.wedge_estimate``).
 
 Two models:
 
@@ -19,7 +26,7 @@ Two models:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import torch
@@ -33,23 +40,29 @@ class MissingWedge:
         tilt_angles: Tilt angles, degrees (only min and max matter for
             ``"solid"``).
         tilt_axis: ``"y"`` or ``"x"``, the tomogram axis the specimen was
-            tilted about.
+            tilted about, or ``"xy"`` for a dual-axis series (same angles
+            about both).
         model: ``"slices"`` (one central plane per tilt) or ``"solid"``.
+        axis_elevation: Angle of the tilt axis above the xy plane, degrees,
+            positive towards +z (IMOD ``XAXISTILT``).
     """
 
     tilt_angles: tuple[float, ...]
     tilt_axis: str = "y"
     model: str = "slices"
+    axis_elevation: float = 0.0
 
     def validate(self) -> None:
         if len(self.tilt_angles) == 0:
             raise ValueError("tilt_angles must not be empty")
         if any(not -90 <= a <= 90 for a in self.tilt_angles):
             raise ValueError("tilt angles must be in [-90, 90] degrees")
-        if self.tilt_axis not in ("x", "y"):
-            raise ValueError("tilt_axis must be 'x' or 'y'")
+        if self.tilt_axis not in ("x", "y", "xy"):
+            raise ValueError("tilt_axis must be 'x', 'y' or 'xy'")
         if self.model not in ("slices", "solid"):
             raise ValueError("model must be 'slices' or 'solid'")
+        if not -45 <= self.axis_elevation <= 45:
+            raise ValueError("axis_elevation must be in [-45, 45] degrees")
         if self.model == "solid" and min(self.tilt_angles) > max(self.tilt_angles):
             raise ValueError("invalid tilt range")
 
@@ -64,6 +77,11 @@ def wedge_weights(
         a template's ``rfftn`` by it to remove the unsampled components.
     """
     wedge.validate()
+    if wedge.tilt_axis == "xy":
+        return torch.maximum(
+            wedge_weights(replace(wedge, tilt_axis="x"), shape, device),
+            wedge_weights(replace(wedge, tilt_axis="y"), shape, device),
+        )
     if wedge.model == "solid":
         return _solid_weights(wedge, shape, device)
     return _slice_weights(wedge, shape, device)
@@ -78,7 +96,10 @@ def _rfft_freqs(shape, device):
 
 def _solid_weights(wedge, shape, device):
     kz, ky, kx = _rfft_freqs(shape, device)
-    ka = kx if wedge.tilt_axis == "y" else ky
+    ka, kt = (kx, ky) if wedge.tilt_axis == "y" else (ky, kx)
+    # k_z in the frame where the (elevated) tilt axis lies in the xy plane.
+    e = math.radians(wedge.axis_elevation)
+    kz = math.cos(e) * kz - math.sin(e) * kt
     # Direction angle in the (k_a, k_z) plane, folded to (-90, 90].
     angle = torch.rad2deg(torch.atan2(kz, ka))
     angle = torch.where(angle > 90, angle - 180, angle)
@@ -108,6 +129,16 @@ def _slice_weights(wedge, shape, device):
     else:
         rows = [[one, zero, zero], [zero, c, -s], [zero, s, c]]
     rot = torch.stack([torch.stack(r, dim=-1) for r in rows], dim=-2)
+    # Then tip the tilt axis towards +z by the elevation.
+    ce, se = (
+        math.cos(math.radians(wedge.axis_elevation)),
+        math.sin(math.radians(wedge.axis_elevation)),
+    )
+    if wedge.tilt_axis == "y":
+        elev = [[1.0, 0.0, 0.0], [0.0, ce, -se], [0.0, se, ce]]
+    else:
+        elev = [[ce, 0.0, -se], [0.0, 1.0, 0.0], [se, 0.0, ce]]
+    rot = torch.tensor(elev, dtype=rot.dtype) @ rot
     ones = torch.ones((len(alpha), n, n // 2 + 1), dtype=torch.complex64)
     _, weights = insert_central_slices_rfft_3d(
         ones.to(device), (n, n, n), rot.to(device)

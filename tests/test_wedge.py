@@ -31,6 +31,52 @@ def test_one_sided_tilt_range_samples_one_side(model, tilt_axis):
     assert weight_at(w, 80, tilt_axis=tilt_axis) == pytest.approx(0.0)
 
 
+def weight_elevated(weights, angle_deg, along_axis, elevation_deg, tilt_axis):
+    """Weight at in-frame angle ``angle_deg`` with a component along the tilt axis.
+
+    The frame is the one where the elevated tilt axis lies in the xy plane.
+    """
+    a, e = math.radians(angle_deg), math.radians(elevation_deg)
+    ka, kz_r = 0.25 * math.cos(a), 0.25 * math.sin(a)
+    kt = along_axis
+    k_tilt = math.cos(e) * kt - math.sin(e) * kz_r  # lab component along axis
+    kz = math.sin(e) * kt + math.cos(e) * kz_r
+    kx, ky = (ka, k_tilt) if tilt_axis == "y" else (k_tilt, ka)
+    if kx < 0:  # rfft half: use the Friedel mate
+        kx, ky, kz = -kx, -ky, -kz
+    iz, iy, ix = (int(round(k * N)) % N for k in (kz, ky, kx))
+    return float(weights[iz, iy, ix])
+
+
+@pytest.mark.parametrize("model", ["solid", "slices"])
+@pytest.mark.parametrize("tilt_axis", ["y", "x"])
+def test_axis_elevation_tips_the_sampled_planes(model, tilt_axis):
+    tilts = tuple(np.arange(0.0, 61.0, 1.0))
+    w = wedge_weights(MissingWedge(tilts, tilt_axis, model, 20.0), (N, N, N))
+    for along in (0.0, 0.2):
+        assert weight_elevated(w, 30, along, 20.0, tilt_axis) == pytest.approx(1.0)
+        assert weight_elevated(w, -30, along, 20.0, tilt_axis) == pytest.approx(0.0)
+    # Off the axis-perpendicular plane, ignoring the elevation misclassifies:
+    # in-frame -10° (unsampled) lies at lab angle +6° (sampled when flat).
+    assert weight_elevated(w, -10, 0.2, 20.0, tilt_axis) == pytest.approx(0.0)
+    flat = wedge_weights(MissingWedge(tilts, tilt_axis, model), (N, N, N))
+    assert weight_elevated(flat, -10, 0.2, 20.0, tilt_axis) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("model", ["solid", "slices"])
+def test_dual_axis_is_union_of_single_axes(model):
+    tilts = tuple(np.arange(-60.0, 61.0, 3.0))
+    x, y, xy = (
+        wedge_weights(MissingWedge(tilts, axis, model), (N, N, N))
+        for axis in ("x", "y", "xy")
+    )
+    torch.testing.assert_close(xy, torch.maximum(x, y))
+    assert (xy > x).any() and (xy > y).any()
+    # Steep along both k_x and k_y (missing pyramid): unsampled.
+    assert weight_at(xy, 80) == pytest.approx(0.0)
+    assert weight_at(xy, 80, tilt_axis="x") == pytest.approx(0.0)
+
+
 def test_slices_fill_wedge_at_low_frequency_and_leave_gaps_at_high():
     tilts = tuple(np.arange(-60.0, 61.0, 6.0))
     solid = wedge_weights(MissingWedge(tilts, "y", "solid"), (N, N, N))
@@ -63,6 +109,8 @@ def test_wedge_validation():
         MissingWedge((100.0,), "y").validate()
     with pytest.raises(ValueError):
         wedge_weights(MissingWedge((0.0,), "y", "slices"), (8, 8, 10))
+    with pytest.raises(ValueError):
+        MissingWedge((0.0,), "y", axis_elevation=60.0).validate()
 
 
 def test_read_tilt_angles(tmp_path):
