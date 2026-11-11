@@ -61,16 +61,29 @@ class TraceParameters:
     min_length: float = 0.0
 
     def validate(self) -> None:
+        msg = ""
         if self.search_cone_length <= 0:
-            raise ValueError("search_cone_length must be positive")
+            msg += (
+                f"search_cone_length must be positive not {self.search_cone_length}\n"
+            )
         if self.direction_coefficient <= 0:
-            raise ValueError("direction_coefficient must be positive")
+            msg += (
+                "direction_coefficient must be positive "
+                f"not {self.direction_coefficient}\n"
+            )
         if not 0 < self.search_cone_angle < 180:
-            raise ValueError("search_cone_angle must be in (0, 180) degrees")
+            msg += (
+                "search_cone_angle must be in (0°, 180°) "
+                f"not {self.search_cone_angle}\n"
+            )
         if not 0 <= self.min_step_fraction < 1:
-            raise ValueError("min_step_fraction must be in [0, 1)")
-        if self.min_distance < 0 or self.min_length < 0:
-            raise ValueError("min_distance and min_length must be non-negative")
+            msg += f"min_step_fraction must be in [0, 1) not {self.min_step_fraction}\n"
+        if self.min_distance < 0:
+            msg += f"min_distance must be non-negative not {self.min_distance}\n"
+        if self.min_length < 0:
+            msg += f"min_length must be non-negative not {self.min_length}\n"
+        if msg:
+            raise ValueError("Invalid parameter(s) found:\n" + msg)
 
 
 @dataclass
@@ -122,9 +135,9 @@ def trace_lines(
     if voxel_size <= 0:
         raise ValueError("voxel_size must be positive")
     device = torch.device(device)
-    corr = torch.as_tensor(np.asarray(correlation), dtype=torch.float32, device=device)
-    orient = torch.as_tensor(np.asarray(orientation_index), device=device).long()
-    dirs = torch.as_tensor(np.asarray(directions), dtype=torch.float32, device=device)
+    corr = torch.as_tensor(correlation, dtype=torch.float32, device=device)
+    orient = torch.as_tensor(orientation_index, device=device).long()
+    dirs = torch.as_tensor(directions, dtype=torch.float32, device=device)
     if corr.ndim != 3 or orient.shape != corr.shape:
         raise ValueError(
             f"correlation {tuple(corr.shape)} and orientation_index "
@@ -156,7 +169,16 @@ class _Tracer:
         self.max_steps = int(3 * sum(corr.shape) / min_step) + 10
 
     def _cone_offsets(self):
-        """Integer offsets within the step-length shell, sorted nearest first."""
+        """
+        Compute offset and unit vector of each voxel within the step-size shell around a
+        point and sort by distance from the center. The search_cone_angle is used to
+        filter out offsets in ``_best_step``.
+
+        Returns:
+            offsets: ``(M, 3)`` integer offsets of candidate voxels.
+            unit_vectors: ``(M, 3)`` offsets scaled to unit length, representing unit
+            vectors from the center to each candidate.
+        """
         r_max = self.params.search_cone_length / self.voxel_size
         r_min = self.params.min_step_fraction * r_max
         n = int(math.floor(r_max + 1e-6))
@@ -165,13 +187,16 @@ class _Tracer:
                 "search_cone_length is shorter than one voxel; nothing to step to"
             )
         ax = torch.arange(-n, n + 1, device=self.device)
+
+        # Every integer offset (dx, dy, dz) in the cube [-n, n]^3.
         grid = torch.stack(torch.meshgrid(ax, ax, ax, indexing="ij"), -1).reshape(-1, 3)
         dist = grid.float().norm(dim=1)
         keep = (dist >= r_min - 1e-6) & (dist <= r_max + 1e-6) & (dist > 0)
-        grid, dist = grid[keep], dist[keep]
+        grid, dist = grid[keep], dist[keep]  # filter by distance
         order = torch.argsort(dist, stable=True)
-        grid, dist = grid[order], dist[order]
-        return grid, grid.float() / dist[:, None]
+        grid, dist = grid[order], dist[order]  # sort by distance
+        unit_vectors = grid.float() / dist[:, None]
+        return grid, unit_vectors
 
     def run(self) -> list[TracedLine]:
         threshold = self.params.min_seed_correlation
