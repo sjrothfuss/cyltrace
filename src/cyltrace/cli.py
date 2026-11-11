@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import time
 from pathlib import Path
@@ -84,10 +85,20 @@ def _add_correlate_parser(sub) -> None:
     )
     p.add_argument(
         "--wedge",
-        choices=["none", "solid", "slices"],
+        choices=["none", "solid", "slices", "estimate"],
         default="none",
-        help="Missing-wedge correction: none (default), solid (Amira) or "
-        "slices (one Fourier plane per tilt; needs --tilt-angles)",
+        help="Missing-wedge correction: none (default), solid (Amira), "
+        "slices (one Fourier plane per tilt; needs --tilt-angles) or estimate "
+        "(measure axis, elevation and angles from the power spectrum as in "
+        "'cyltrace wedge', then slices, or solid if no angles are resolved; "
+        "excludes the other wedge options)",
+    )
+    p.add_argument(
+        "--estimate-from",
+        metavar="TOMOGRAM",
+        help="With --wedge estimate: measure the wedge on this tomogram "
+        "instead of the input, e.g. the raw reconstruction of a denoised or "
+        "cropped input (denoising hides the individual tilts)",
     )
     p.add_argument(
         "--tilt-angles",
@@ -103,13 +114,11 @@ def _add_correlate_parser(sub) -> None:
     p.add_argument(
         "--tilt-axis",
         choices=["y", "x", "xy"],
-        default="y",
         help="Tilt axis; xy = dual-axis series, same angles about both (default y)",
     )
     p.add_argument(
         "--axis-elevation",
         type=float,
-        default=0.0,
         help="Tilt-axis elevation towards +z, degrees (IMOD XAXISTILT; "
         "cyltrace wedge measures it; default 0)",
     )
@@ -175,27 +184,9 @@ def _add_wedge_parser(sub) -> None:
 
 
 def _run_wedge(args) -> int:
-    from cyltrace.wedge_estimate import estimate_wedge
-
-    if Path(args.input).suffix.lower() == ".am":
-        volume = read_lattice(args.input).data
-        est = _estimate(estimate_wedge, volume, args)
-    else:
-        import mrcfile
-
-        with mrcfile.mmap(args.input, permissive=True) as mrc:
-            volume = mrc.data
-            if volume is None or volume.ndim != 3:
-                raise SystemExit(f"error: {args.input} is not a 3-D volume")
-            if volume.dtype.itemsize == 1:
-                if args.mrc_bytes is None:
-                    raise SystemExit(
-                        "error: byte MRC; pass --mrc-bytes signed or unsigned"
-                    )
-                volume = volume.view(
-                    np.uint8 if args.mrc_bytes == "unsigned" else np.int8
-                )
-            est = _estimate(estimate_wedge, volume, args)
+    start = time.time()
+    with _mapped_volume(args.input, args.mrc_bytes) as volume:
+        est = _estimate(volume, args.tile_size, args.band, args.device)
 
     lo, hi = est.tilt_range
     print(f"tilt axis:       {est.tilt_axis}")
@@ -207,6 +198,7 @@ def _run_wedge(args) -> int:
     else:
         print("tilt angles:     not resolved (use --wedge solid)")
     print(f"band:            {est.band[0]:.3f}-{est.band[1]:.3f} cycles/voxel")
+    print(f"time:            {time.time() - start:.1f} s")
     model = "slices" if est.tilt_angles else "solid"
     if args.output:
         values = est.tilt_angles or est.tilt_range
@@ -221,13 +213,34 @@ def _run_wedge(args) -> int:
     return 0
 
 
-def _estimate(estimate_wedge, volume, args):
+@contextlib.contextmanager
+def _mapped_volume(path: str, mrc_bytes: str | None):
+    """Tomogram as an array-like; MRCs are memory-mapped, not read whole."""
+    if Path(path).suffix.lower() == ".am":
+        yield read_lattice(path).data
+        return
+    import mrcfile
+
+    with mrcfile.mmap(path, permissive=True) as mrc:
+        volume = mrc.data
+        if volume is None or volume.ndim != 3:
+            raise SystemExit(f"error: {path} is not a 3-D volume")
+        if volume.dtype.itemsize == 1:
+            if mrc_bytes is None:
+                raise SystemExit("error: byte MRC; pass --mrc-bytes signed or unsigned")
+            volume = volume.view(np.uint8 if mrc_bytes == "unsigned" else np.int8)
+        yield volume
+
+
+def _estimate(volume, tile_size=512, band=None, device="cpu"):
+    from cyltrace.wedge_estimate import estimate_wedge
+
     try:
         return estimate_wedge(
             volume,
-            tile_size=args.tile_size,
-            band=tuple(args.band) if args.band else None,
-            device=args.device,
+            tile_size=tile_size,
+            band=tuple(band) if band else None,
+            device=device,
         )
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
@@ -262,6 +275,58 @@ def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
     return AmiraLattice(data, tuple(bbox), "Angstrom")
 
 
+def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
+    """Missing wedge for ``correlate``: none, from the arguments, or estimated."""
+    explicit = {
+        "--tilt-angles": args.tilt_angles,
+        "--tilt-range": args.tilt_range,
+        "--tilt-axis": args.tilt_axis,
+        "--axis-elevation": args.axis_elevation,
+    }
+    given = [name for name, value in explicit.items() if value is not None]
+    if args.estimate_from and args.wedge != "estimate":
+        raise SystemExit("error: --estimate-from needs --wedge estimate")
+    if args.wedge == "none":
+        return None
+    if args.wedge == "estimate":
+        if given:
+            raise SystemExit(
+                f"error: --wedge estimate measures the wedge; drop {', '.join(given)}"
+            )
+        start = time.time()
+        if args.estimate_from:
+            with _mapped_volume(args.estimate_from, args.mrc_bytes) as source:
+                est = _estimate(source, device=device)
+        else:
+            est = _estimate(volume, device=device)
+        wedge = est.to_wedge()
+        print(
+            f"Estimated wedge from {args.estimate_from or args.input} in "
+            f"{time.time() - start:.1f} s: axis {est.tilt_axis}, elevation "
+            f"{est.axis_elevation:+.2f} deg, range {est.tilt_range[0]:+.2f} to "
+            f"{est.tilt_range[1]:+.2f} deg, "
+            + (
+                f"{len(est.tilt_angles)} tilts resolved"
+                if est.tilt_angles
+                else "tilts not resolved (solid wedge)"
+            ),
+            file=sys.stderr,
+        )
+        return wedge
+    if args.tilt_angles:
+        angles = tuple(float(a) for a in read_tilt_angles(args.tilt_angles))
+    elif args.wedge == "solid" and args.tilt_range:
+        angles = tuple(args.tilt_range)
+    else:
+        raise SystemExit(
+            "error: --wedge slices needs --tilt-angles; --wedge solid needs "
+            "--tilt-angles or --tilt-range"
+        )
+    return MissingWedge(
+        angles, args.tilt_axis or "y", args.wedge, args.axis_elevation or 0.0
+    )
+
+
 def _run_correlate(args) -> int:
     image = _read_volume(args.input, args.mrc_bytes)
     voxel = image.voxel_size
@@ -274,23 +339,12 @@ def _run_correlate(args) -> int:
         inner_radius=args.inner_radius,
         contrast=args.contrast,
     )
-    wedge = None
-    if args.wedge != "none":
-        if args.tilt_angles:
-            angles = tuple(float(a) for a in read_tilt_angles(args.tilt_angles))
-        elif args.wedge == "solid" and args.tilt_range:
-            angles = tuple(args.tilt_range)
-        else:
-            raise SystemExit(
-                "error: --wedge slices needs --tilt-angles; --wedge solid needs "
-                "--tilt-angles or --tilt-range"
-            )
-        wedge = MissingWedge(angles, args.tilt_axis, args.wedge, args.axis_elevation)
     devices = [d.strip() for d in args.devices.split(",") if d.strip()]
+    wedge = _correlate_wedge(args, image.data, devices[0])
     units = image.units or "file units"
     print(
         f"Volume {image.shape_xyz} (x, y, z), voxel {voxel[0]:.4g} {units}; "
-        f"wedge: {args.wedge}"
+        f"wedge: {wedge.model if wedge else 'none'}"
         + (f" ({min(wedge.tilt_angles):.1f} to {max(wedge.tilt_angles):.1f} deg, "
            f"{len(wedge.tilt_angles)} tilts, axis {wedge.tilt_axis}, "
            f"elevation {wedge.axis_elevation:g})" if wedge else ""),

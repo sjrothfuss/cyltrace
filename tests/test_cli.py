@@ -117,20 +117,29 @@ def test_correlate_argument_errors(tmp_path):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
 
 
-def test_wedge_command_writes_tilt_angles(tmp_path, capsys):
+TILTS = np.arange(-52.0, 46.0, 4.0)
+
+
+def _wedged_noise_mrc(path, tilt_axis="y", elevation=3.0):
+    """128³ white noise sampled through a slice-wise wedge at TILTS."""
     import mrcfile
     import torch
 
     from cyltrace.wedge import MissingWedge, wedge_weights
 
-    tilts = np.arange(-52.0, 46.0, 4.0)
     g = torch.Generator().manual_seed(0)
     noise = torch.randn((128, 128, 128), generator=g)
-    w = wedge_weights(MissingWedge(tuple(tilts), "y", "slices", 3.0), noise.shape)
+    wedge = MissingWedge(tuple(TILTS), tilt_axis, "slices", elevation)
+    w = wedge_weights(wedge, noise.shape)
     vol = torch.fft.irfftn(torch.fft.rfftn(noise) * w, s=noise.shape).numpy()
-    with mrcfile.new(tmp_path / "tomo.mrc") as mrc:
+    with mrcfile.new(path) as mrc:
         mrc.set_data(vol.astype(np.float32))
         mrc.voxel_size = 10.0
+
+
+def test_wedge_command_writes_tilt_angles(tmp_path, capsys):
+    tilts = TILTS
+    _wedged_noise_mrc(tmp_path / "tomo.mrc")
     out = tmp_path / "est.tlt"
     assert main(["wedge", str(tmp_path / "tomo.mrc"), "-o", str(out)]) == 0
     text = capsys.readouterr().out
@@ -145,3 +154,31 @@ def test_wedge_command_writes_tilt_angles(tmp_path, capsys):
         str(out), "--axis-elevation", "3",
     )  # fmt: skip
     assert main(args) == 0
+
+
+def test_correlate_estimates_wedge(tmp_path, capsys):
+    _wedged_noise_mrc(tmp_path / "raw.mrc", tilt_axis="x", elevation=-2.0)
+    _tube_mrc(tmp_path / "small.mrc")
+    args = _correlate_args(
+        tmp_path, tmp_path / "small.mrc", "--wedge", "estimate",
+        "--estimate-from", str(tmp_path / "raw.mrc"),
+    )  # fmt: skip
+    assert main(args) == 0
+    err = capsys.readouterr().err
+    assert "axis x" in err and "tilts resolved" in err
+    assert "wedge: slices" in err and "elevation -2" in err
+
+
+def test_correlate_estimate_excludes_wedge_options(tmp_path):
+    _tube_mrc(tmp_path / "tomo.mrc")
+    src = tmp_path / "tomo.mrc"
+    for extra in (
+        ["--tilt-axis", "y"],
+        ["--tilt-angles", "a.tlt"],
+        ["--tilt-range", "-60", "60"],
+        ["--axis-elevation", "0"],
+    ):
+        with pytest.raises(SystemExit, match="drop " + extra[0]):
+            main(_correlate_args(tmp_path, src, "--wedge", "estimate", *extra))
+    with pytest.raises(SystemExit, match="needs --wedge estimate"):
+        main(_correlate_args(tmp_path, src, "--estimate-from", str(src)))

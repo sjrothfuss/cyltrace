@@ -34,8 +34,10 @@ cyltrace wedge tomo_bin2.rec --mrc-bytes signed --device cuda:0 -o tomo_est.tlt
 measures the tilt axis, its elevation (IMOD `XAXISTILT`), the tilt range and,
 when the tilt planes are resolved, every tilt angle (to ~0.05° on IMOD
 reconstructions), writes them as a `.tlt` and prints the matching `correlate`
-options. Run it on the full, unfiltered reconstruction (denoising removes what
-it measures), then correlate any crop or filtered version of that tomogram.
+options. Single-axis tilt series (x or y) are assumed. Run it on the full,
+unfiltered reconstruction (denoising removes what it measures), then correlate
+any crop or filtered version of that tomogram — or let `correlate` do both
+with `--wedge estimate` (below).
 
 ## Cylinder correlation (headless)
 
@@ -56,6 +58,11 @@ of the input's voxel size (Angstrom for MRC). Options:
   (`--tilt-angles`: IMOD `.tlt` preferred — it includes the alignment angle
   offset and omits excluded views — SerialEM `.mdoc`, or the output of
   `cyltrace wedge`).
+- `--wedge estimate [--estimate-from RAW.rec]`: measure the wedge first, as
+  `cyltrace wedge` does, on the input or on `RAW.rec` (use the unfiltered
+  reconstruction when the input is denoised), then correlate with it. Cannot
+  be combined with `--tilt-angles`, `--tilt-range`, `--tilt-axis` or
+  `--axis-elevation`.
 - `--tilt-axis y|x|xy` (`xy` = dual-axis) and `--axis-elevation DEG`.
 - `--min-angle-to-z DEG`: skip cylinder axes within DEG of z (faster; such
   filaments are mostly lost in the missing wedge anyway).

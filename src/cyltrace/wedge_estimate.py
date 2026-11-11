@@ -9,7 +9,8 @@ Steps:
 
 1. Power spectrum averaged over tiles that span the full depth (Hann window).
 2. Tilt axis: of ``y`` and ``x``, the one whose perpendicular ``(k_a, k_z)``
-   plane shows the sharper wedge edge.
+   plane shows the sharper wedge edge. Single-axis series are assumed;
+   dual-axis tomograms are not detected.
 3. Axis elevation (IMOD ``XAXISTILT``): every sampled plane contains the tilt
    axis, which shows up as a bright line in the ``(k_t, k_z)`` plane; refined
    by maximizing the fine angular structure of the ``(k_a, k_z)`` profile.
@@ -39,21 +40,18 @@ class WedgeEstimate:
     """Tilt geometry measured from a power spectrum.
 
     Attributes:
-        tilt_axis: ``"y"``, ``"x"``, or ``"xy"`` (dual-axis: wedge edges about
-            both axes; heuristic, checked on one dataset).
-        axis_elevation: Tilt-axis elevation towards +z, degrees (0 for
-            ``"xy"``).
+        tilt_axis: ``"y"`` or ``"x"``.
+        axis_elevation: Tilt-axis elevation towards +z, degrees.
         tilt_range: (min, max) sampled angle, degrees: half-maximum edges of
             the angular profile, typically 0.5–1.5° outside the outermost
-            tilts. For ``"xy"`` the mean of the two axes' ranges.
+            tilts.
         tilt_angles: Resolved tilt angles, degrees, or None when the profile
-            shows no resolved planes (denoised or strongly filtered volumes,
-            dual-axis). Weak views near the range edges can be missed
-            (compare ``tilt_range``).
+            shows no resolved planes (denoised or strongly filtered volumes).
+            Weak views near the range edges can be missed (compare
+            ``tilt_range``).
         band: Frequency band used, cycles/voxel.
         edge_sharpness: Largest log-power step over 2° of the profile, per
             candidate axis; the tilt axis has the larger one.
-        axis_ranges: Half-maximum range per axis analysed.
         profile_angles, profile: Angular log-power profile of the tilt axis
             in ``band`` (for inspection).
     """
@@ -64,7 +62,6 @@ class WedgeEstimate:
     tilt_angles: tuple[float, ...] | None
     band: tuple[float, float]
     edge_sharpness: dict[str, float]
-    axis_ranges: dict[str, tuple[float, float]]
     profile_angles: np.ndarray = field(repr=False, compare=False)
     profile: np.ndarray = field(repr=False, compare=False)
 
@@ -88,7 +85,6 @@ class WedgeEstimate:
 
 # Thresholds, in natural-log power (validated on the data in the module doc).
 _MIN_EDGE_SHARPNESS = 1.0  # raw tomograms 3.7-5.7; NLM-denoised crop 0.3
-_DUAL_RATIO = 0.5  # second/first axis sharpness: single-axis <= 0.2, dual 0.67
 _MIN_PLANE_CONTRAST = 0.8  # fine angular structure: resolved 1.5-2.2, NLM <= 0.4
 
 
@@ -98,7 +94,7 @@ def estimate_wedge(
     band: tuple[float, float] | None = None,
     device: str | torch.device = "cpu",
 ) -> WedgeEstimate:
-    """Estimate the missing wedge of a tomogram from its power spectrum.
+    """Estimate the missing wedge of a single-axis tomogram from its power spectrum.
 
     Args:
         volume: Tomogram ``(z, y, x)``, array-like (an ``mrcfile`` memmap
@@ -128,43 +124,35 @@ def estimate_wedge(
 
     coarse = {axis: spec.coarse_elevation(axis) for axis in ("y", "x")}
     sharpness = {axis: spec.edge_sharpness(axis, coarse[axis]) for axis in coarse}
-    axis, other = sorted(sharpness, key=sharpness.get, reverse=True)
+    axis = max(sharpness, key=sharpness.get)
     if sharpness[axis] < _MIN_EDGE_SHARPNESS:
         raise ValueError(
             f"no sharp missing-wedge edge in the power spectrum (sharpness "
             f"{sharpness[axis]:.2f} < {_MIN_EDGE_SHARPNESS}); use the unfiltered "
             "reconstruction, or give the tilt angles explicitly"
         )
-    dual = sharpness[other] >= _DUAL_RATIO * sharpness[axis]
 
     bins = np.arange(-90.0, 90.0001, 0.05)
     angles = (bins[:-1] + bins[1:]) / 2
-    if dual:
-        elevation, resolved = 0.0, False
-        band = band or spec.deepest_band(axis, 0.0)
+    # Refine the elevation on a broad band first: a wrong elevation smears
+    # the planes, which would hide them from the band choice.
+    elevation = spec.refine_elevation(axis, coarse[axis], (0.15, 0.45))
+    if band is None:
+        band, resolved = spec.plane_band(axis, elevation)
     else:
-        # Refine the elevation on a broad band first: a wrong elevation smears
-        # the planes, which would hide them from the band choice.
-        elevation = spec.refine_elevation(axis, coarse[axis], (0.15, 0.45))
-        if band is None:
-            band, resolved = spec.plane_band(axis, elevation)
-        else:
-            resolved = spec.plane_band(axis, elevation)[1]
-        if resolved:
-            elevation = spec.refine_elevation(axis, elevation, band)
-        else:  # no planes to sharpen: sharpen the wedge edges instead
-            elevation = spec.refine_elevation_by_edges(axis, coarse[axis])
-            band = band or spec.deepest_band(axis, elevation)
+        resolved = spec.plane_band(axis, elevation)[1]
+    if resolved:
+        elevation = spec.refine_elevation(axis, elevation, band)
+    else:  # no planes to sharpen: sharpen the wedge edges instead
+        elevation = spec.refine_elevation_by_edges(axis, coarse[axis])
+        band = band or spec.deepest_band(axis, elevation)
 
     # Edges on 0.25° bins (robust on small volumes), peaks on 0.05° bins.
     coarse_bins = np.arange(-90.0, 90.0001, 0.25)
     coarse_angles = (coarse_bins[:-1] + coarse_bins[1:]) / 2
-    axis_ranges = {}
-    for a in (axis, other) if dual else (axis,):
-        p = spec.profile(a, elevation, band, coarse_bins)
-        edges = _half_max_edges(coarse_angles, p)
-        axis_ranges[a] = tuple(round(v, 2) for v in edges)
-    lo, hi = np.mean(list(axis_ranges.values()), axis=0)
+    lo, hi = _half_max_edges(
+        coarse_angles, spec.profile(axis, elevation, band, coarse_bins)
+    )
     profile = spec.profile(axis, elevation, band, bins)
     # Grid directions near the axes are only ~1/(|k| n) rad apart (|k| at
     # the band centre): closer peaks can be lattice artifacts, not tilts.
@@ -172,13 +160,12 @@ def estimate_wedge(
     min_sep = max(0.8, 1.5 * math.degrees(1.0 / (k_mid * spec.n_min)))
     tilts = _resolved_tilts(angles, profile, lo, hi, min_sep) if resolved else None
     return WedgeEstimate(
-        tilt_axis="xy" if dual else axis,
+        tilt_axis=axis,
         axis_elevation=round(elevation, 2),
         tilt_range=(round(float(lo), 2), round(float(hi), 2)),
         tilt_angles=None if tilts is None else tuple(round(a, 2) for a in tilts),
         band=(round(band[0], 3), round(band[1], 3)),
         edge_sharpness={k: round(v, 3) for k, v in sharpness.items()},
-        axis_ranges=axis_ranges,
         profile_angles=angles,
         profile=profile,
     )

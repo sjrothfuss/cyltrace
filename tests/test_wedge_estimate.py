@@ -50,14 +50,6 @@ def test_solid_wedge_gives_range_without_angles():
         est.to_wedge("slices")
 
 
-def test_dual_axis_detected():
-    vol = wedged_noise(MissingWedge((-60.0, 60.0), "xy", "solid"))
-    est = estimate_wedge(vol, tile_size=N)
-    assert est.tilt_axis == "xy"
-    for lo, hi in est.axis_ranges.values():
-        assert lo == pytest.approx(-60, abs=3.0) and hi == pytest.approx(60, abs=3.0)
-
-
 def test_no_wedge_is_an_error():
     vol = np.random.default_rng(0).normal(size=(64, 64, 64))
     with pytest.raises(ValueError, match="no sharp missing-wedge edge"):

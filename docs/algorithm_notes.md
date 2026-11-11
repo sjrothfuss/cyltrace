@@ -292,13 +292,32 @@ Limits: NLM-denoised crops lose the resolved planes (p12 crop: range
 −54.9/+51.4 and elevation −4.5°, no angles; p74 crop: no sharp edge →
 error), so estimate on the raw reconstruction and pass the `.tlt` to
 `correlate`. The easymode prediction (IsoNet-corrected source) correctly has
-no wedge. Dual-axis detection (both axes show sharp edges) is checked only on
-the tutorial (±60° on both axes, matching the Amira setting). Peaks closer
+no wedge. Single-axis tilt series are assumed (x or y, whichever shows the
+sharper edge); dual-axis detection was removed 2026-11-11 as out of scope (the
+`xy` wedge *model* remains for Amira's dual-tilt runs, set by hand). Peaks closer
 than 1.5 lattice steps at the band centre are merged (lattice artifacts near
 0° otherwise appear in small boxes).
 
 With the estimated slice-wise wedge, the mean CC on Amira's synapse lines
 rises from 0.372 (Amira's ±60° solid) to 0.395 (`.tlt` slices: 0.391).
+
+`cyltrace correlate --wedge estimate` runs the estimate first (on the input,
+or on `--estimate-from` for denoised/cropped inputs) and uses slices, or solid
+when no angles are resolved; it excludes the explicit wedge options.
+
+## To do
+
+- **Glacios tomogram (SJR to provide):** practice estimating the wedge on
+  Glacios data. All validation so far is on the same three IMOD
+  reconstructions; check whether a different microscope / detector / tilt
+  scheme still resolves individual tilts, and how long the estimate takes.
+- **Should lines shorter than min length exclude their neighbourhood?**
+  (`trace.py`; Steps item 6 above). They currently do because that
+  reproduces Amira's synapse line count, but they are not filaments. Still to
+  decide which single behaviour to keep: no user option (SJR, 2026-11-11 — too
+  much complexity). Alternatives: no exclusion, or seed-only exclusion (short
+  lines' voxels cannot seed but can be continued through), which avoids
+  re-tracing the same fragment from its other bright voxels.
 
 ---
 
