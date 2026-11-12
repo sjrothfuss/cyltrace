@@ -325,28 +325,35 @@ def lines_to_spatial_graph(
     """
     from cyltrace.io.amira import SpatialGraph
 
+    if not lines:  # e.g. no voxel above the seed threshold
+        return SpatialGraph(
+            vertices=np.zeros((0, 3)),
+            edges=np.zeros((0, 2), dtype=np.int64),
+            num_edge_points=np.zeros(0, dtype=np.int64),
+            points=np.zeros((0, 3)),
+            edge_attributes={"CurvedLength": np.zeros(0, dtype=np.float32)},
+            point_attributes={"ContinuationQuality": np.zeros(0, dtype=np.float32)},
+            units=units,
+        )
+
     origin = np.asarray(origin, dtype=float)
     vertices, edges, points, quality, n_points, curved = [], [], [], [], [], []
     for i, line in enumerate(lines):
-        phys = origin + voxel_size * line.points
-        vertices += [phys[0], phys[-1]]
+        physical_coordinates = origin + voxel_size * line.points
+        vertices += [physical_coordinates[0], physical_coordinates[-1]]
         edges.append([2 * i, 2 * i + 1])
-        points.append(phys)
+        points.append(physical_coordinates)
         quality.append(line.quality)
-        n_points.append(len(phys))
+        n_points.append(len(physical_coordinates))
         curved.append(line.length(voxel_size))
     return SpatialGraph(
-        vertices=np.asarray(vertices, dtype=float).reshape(-1, 3),
-        edges=np.asarray(edges, dtype=np.int64).reshape(-1, 2),
+        vertices=np.asarray(vertices, dtype=float),
+        edges=np.asarray(edges, dtype=np.int64),
         num_edge_points=np.asarray(n_points, dtype=np.int64),
-        points=np.concatenate(points) if points else np.zeros((0, 3)),
+        points=np.concatenate(points),
         edge_attributes={"CurvedLength": np.asarray(curved, dtype=np.float32)},
         point_attributes={
-            "ContinuationQuality": (
-                np.concatenate(quality).astype(np.float32)
-                if quality
-                else np.zeros(0, np.float32)
-            )
+            "ContinuationQuality": np.concatenate(quality).astype(np.float32)
         },
         units=units,
     )

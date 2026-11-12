@@ -38,6 +38,21 @@ def test_trace_command_writes_spatial_graph(tmp_path, capsys):
     assert "Traced 1 lines" in capsys.readouterr().err
 
 
+def test_trace_command_writes_empty_graph_when_no_lines(tmp_path, capsys):
+    _write_fields(tmp_path)
+    args = _args(tmp_path)
+    args[args.index("--min-seed") + 1] = "200"  # above the field maximum (100)
+    assert main(args) == 0
+    graph = read_spatial_graph(tmp_path / "lines.am")
+    assert graph.vertices.shape == (0, 3)
+    assert graph.edges.shape == (0, 2)
+    assert graph.points.shape == (0, 3)
+    assert graph.units == "nm"
+    assert set(graph.edge_attributes) == {"CurvedLength"}
+    assert set(graph.point_attributes) == {"ContinuationQuality"}
+    assert "Traced 0 lines" in capsys.readouterr().err
+
+
 def test_trace_command_rejects_float_orientation(tmp_path):
     _write_fields(tmp_path, orientation_dtype=np.float32)
     with pytest.raises(SystemExit, match="ushort"):

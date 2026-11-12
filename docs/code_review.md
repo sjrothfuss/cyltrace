@@ -8,8 +8,8 @@ asked.
 
 ## Order
 
-1. `trace.py` — part 1 (setup, cone) ✅ · part 2 (tracing loop) ✅ · part 3 (`lines_to_spatial_graph`) ⏭ **next**
-2. `io/amira.py` — `.am` lattices, spatial graphs, orientation-code decoding
+1. `trace.py` — part 1 (setup, cone) ✅ · part 2 (tracing loop) ✅ · part 3 (`lines_to_spatial_graph`) ✅
+2. `io/amira.py` ⏭ **next** — `.am` lattices, spatial graphs, orientation-code decoding
 3. `evaluate.py` — FPR/FNR point matching (what "validated" means)
 4. `cli.py` — `trace` command (wires 1–3 together)
 5. `correlate.py` → `wedge.py` → `wedge_estimate.py` (step 1)
@@ -18,6 +18,7 @@ asked.
 ## Done so far
 
 ### `trace.py` part 1 — `TraceParameters`, `TracedLine`, `trace_lines`, `_Tracer.__init__`, `_cone_offsets`
+
 - Defaults (w 0.3, 37°, 10 % min step, min distance 0, min length 0) confirmed by SJR.
 - `min_step_fraction` is a fraction (0.1), Amira's port is a percent (10);
   `validate()` rejects 10. Left as is.
@@ -29,11 +30,24 @@ asked.
   voxels; at realistic sizes (~50–76 voxels) it holds ~47 k candidates.
 
 ### `trace.py` part 2 — `run`, `_trace_from`, `_trace_half`, `_best_step`, `_mark_excluded`
+
 - Cone axis = local orientation; previous step only picks the sign.
 - Ties: seeds by stable sort (z, y, x raster order); steps go to the nearest
   candidate (first argmax).
 - Exclusion happens after the whole line, before the min-length check, and is
   a capsule around each segment.
+
+### `trace.py` part 3 — `lines_to_spatial_graph`
+
+- Physical point = `origin + voxel_size · index`, assuming `origin` is the
+  centre of voxel 0 (Amira's convention; check where `origin` is read in
+  `amira.py`). Two new vertices per line, no junctions — as in Amira.
+- Only `CurvedLength` and `ContinuationQuality` are written; Amira also has
+  `ChordLength`, `OrientationTheta`, `OrientationPhi` (θ/φ are OPEN #5).
+- **Bug found and fixed:** `write_spatial_graph` crashed on a zero-line graph
+  (`reshape(0, -1)`), so `cyltrace trace` crashed after any run with no lines.
+  Fixed in `amira.py`; zero-line CLI test added; empty case in
+  `lines_to_spatial_graph` is now an explicit early return (SJR's suggestion).
 
 ## Open flags from the review (not yet acted on)
 
@@ -47,11 +61,25 @@ asked.
 3. ~~`trace_lines` fails on CUDA tensors~~ — fixed by SJR (`torch.as_tensor`
    instead of `np.asarray`). SJR also made `validate()` report every invalid
    parameter at once.
-4. Minor: redundant list comprehension at `_trace_from` (`neighbour_q`);
+4. **Amira load check (SJR):** open a cyltrace empty graph (`define VERTEX 0`)
+   and a one-line graph in Amira. Confirms the writer and whether Amira
+   accepts empty graphs.
+5. Minor: redundant list comprehension at `_trace_from` (`neighbour_q`);
    per-step GPU syncs cost speed only.
+
+## To do
+
+1. **Decide how much Amira compatibility to protect.** We needed Amira-like
+   structures to read and write test files and to show we had reproduced
+   Amira's behaviour. Now that both steps are validated, the library can
+   probably use whatever internal representation is fast, elegant and
+   convenient (e.g. instead of `SpatialGraph` as the tracer's output), with
+   conversion to and from Amira formats kept for validation, tests and users
+   who want `.am` files. Decide what stays Amira-shaped (file I/O, the CLI's
+   output formats?) and what can change.
 
 ## Resuming
 
-Ask Claude to read this file and continue with `trace.py` part 3
-(`lines_to_spatial_graph`), then `io/amira.py`. Update this file at the end
+Ask Claude to read this file and continue with `io/amira.py`
+(lattice I/O, spatial graphs, orientation decoding). Update this file at the end
 of each part.

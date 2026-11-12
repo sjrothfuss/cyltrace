@@ -498,7 +498,8 @@ def write_spatial_graph(path: str | Path, graph: SpatialGraph) -> None:
     for index, (_, _, values) in enumerate(sections, start=1):
         lines.append(f"@{index}")
         fmt = "%.9g" if values.dtype.kind == "f" else "%d"
-        rows = values.reshape(len(values), -1)
+        # One row per element; reshape(len, -1) would fail on an empty array.
+        rows = values if values.ndim == 2 else values[:, None]
         lines.extend(" ".join(fmt % v for v in row) for row in rows)
         lines.append("")
 
