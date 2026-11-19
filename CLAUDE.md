@@ -11,21 +11,24 @@ Never resolve an OPEN item by assumption — check Amira reference data, or ask.
 ## Environment
 
 Developed on two machines, each with a conda env named `cyltrace` (editable
-install, `pip install -e ".[dev]"`). Activation is unreliable on both (other
-Pythons come first on PATH), so always call the env's binaries by full path.
-Check which machine you are on (`/dataX` exists only on the GPU server).
+install, `pip install -e ".[dev]"`), and in Claude app cloud sessions.
+Activation is unreliable on both machines (other Pythons come first on PATH),
+so always call the env's binaries by full path. Check where you are: `/dataX`
+exists only on the GPU server, `/Users/spencer` only on the Mac; a cloud
+session has neither, and the repo is at `/home/user/cyltrace`.
 
-| | GPU server (Linux) | Mac (Apple silicon) |
-| --- | --- | --- |
-| Python | `/dataX/bash_spencer_4/miniconda3/envs/cyltrace/bin/python` | `/Users/spencer/miniconda3/envs/cyltrace/bin/python` (3.12) |
-| PATH clash | VS Code terminal puts the `playground` env first | python.org Python 3.10 `pip` precedes conda's |
-| torch | cu126 build (driver 550 supports CUDA ≤ 12.4; cu126 works via minor-version compatibility; cu130 does NOT). 4× RTX 2080 Ti, 11 GB each | default pip wheel (CPU / MPS); no CUDA |
-| Reference data | `data/amira_reference/` present | absent: those tests skip, as do `gpu` tests |
+| | GPU server (Linux) | Mac (Apple silicon) | Cloud (Claude app) |
+| --- | --- | --- | --- |
+| Python | `/dataX/bash_spencer_4/miniconda3/envs/cyltrace/bin/python` | `/Users/spencer/miniconda3/envs/cyltrace/bin/python` (3.12) | `/opt/cyltrace/bin/python` (venv made by the environment's setup script; then `pip install -e . --no-deps`). If it is missing, make a venv in the scratchpad and `pip install -e ".[dev]"` |
+| PATH clash | VS Code terminal puts the `playground` env first | python.org Python 3.10 `pip` precedes conda's | none |
+| torch | cu126 build (driver 550 supports CUDA ≤ 12.4; cu126 works via minor-version compatibility; cu130 does NOT). 4× RTX 2080 Ti, 11 GB each | default pip wheel (CPU / MPS); no CUDA | CPU wheel; no GPU |
+| Reference data | `data/amira_reference/` present | absent: those tests skip, as do `gpu` tests | absent: same skips as the Mac |
 
 - Tests: `$PY -m pytest` (`$PY` = the Python above).
 - Format + lint (88 cols, matches the IDE's linter): `$PY -m ruff format src tests && $PY -m ruff check src tests`
 - Validation against Amira and anything timing- or memory-related belongs on
-  the GPU server; on the Mac, a pass with skips is not a full pass.
+  the GPU server; on the Mac or in the cloud, a pass with skips is not a full
+  pass.
 
 ## Layout
 
