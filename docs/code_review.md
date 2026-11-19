@@ -67,20 +67,100 @@ asked.
 
 ## To do
 
-1. **Decide how much Amira compatibility to protect.** We needed Amira-like
-   structures to read and write test files and to show we had reproduced
-   Amira's behaviour. Now that both steps are validated, the library can
-   probably use whatever internal representation is fast, elegant and
-   convenient (e.g. instead of `SpatialGraph` as the tracer's output), with
-   conversion to and from Amira formats kept for validation, tests and users
-   who want `.am` files. Decide what stays Amira-shaped (file I/O, the CLI's
-   output formats?) and what can change. **Next to discuss.**
+1. **Output formats — moving away from Amira (plan below; final decisions
+   pending).** Implement once the open items in that section are settled.
 2. **Amira load check (SJR, low priority — Amira compatibility is not
    critical):** open a cyltrace empty graph (`define VERTEX 0`) and a one-line
    graph in Amira. Confirms the writer and whether Amira accepts empty graphs.
 
+## Output-format plan (discussed 2026-11-19)
+
+Amira formats were needed to show we reproduce Weber/Rigort (Amira). Going
+forward, cyltrace uses formats that are faster to work with or that cryo-ET
+users expect. `io/amira.py` and the Amira reference tests stay, as
+validation code.
+
+### Decided
+
+- **Intermediate files are MRC.** Correlation as float32, or float16 (mode 12):
+  Warp's MRC header (`WarpLib/Headers/MRC.cs`, warpem/warp) maps modes 0, 1,
+  2, 3, 4, 6, 12 and 16, so mode 12 is acceptable. Orientation as an int16 or
+  uint16 index (encoding open, below).
+- **One threshold scale:** correlation in [-1, 1] everywhere. An Amira byte
+  field (0–255) is divided by 255 on reading; continuation quality scales with
+  it. CLI defaults (e.g. `--min-seed`) change accordingly.
+- **`--amira` flag** (not `--debug`) writes Amira `.am` outputs as well, for
+  side-by-side comparison with Amira. `trace` reads `.am` or `.mrc`, chosen by
+  file extension (step-2 validation feeds Amira's own fields to our tracer).
+- **Tracer output is a vertices STAR** written with `starfile`: the traced
+  points as they are, nothing resampled or invented.
+- **`create-motl` is a separate command:** reads a cyltrace vertices STAR,
+  resamples evenly spaced points along each filament, and writes a motive
+  list. Its arguments set spacing, angle convention and output format.
+- **No cryoCAT dependency**, optional or otherwise (it pulls in dash, plotly,
+  numba, scikit-learn, seaborn, …).
+- The run parameters go in the STAR. Amira keeps them in the spatial graph's
+  history (`Parameter:...`); our `.am` writer currently does not write them.
+
+### Open
+
+1. **Orientation encoding.** The index → axis table depends only on
+   `angular_sampling`, `min_angle_to_z` and the sampling code
+   (`half_sphere_orientations`), not on the image. Options:
+   - *Header label (Claude's preference):* write e.g.
+     `cyltrace orientations v1: half-sphere step=5 min_angle_to_z=0` into an
+     MRC text label; the tracer rebuilds the table, refuses unknown versions,
+     and errors if the label is missing (e.g. another tool rewrote the file).
+     A test pins the v1 table. Two files, no table file.
+   - *Sidecar table:* index → unit vector file next to the MRC. Exact and
+     explicit, but three files to keep together (SJR: could get confusing).
+   - *Fixed universal code* (like Amira's ushort code, but finer): 65 536
+     cells ≈ 0.5° apart over the half sphere; no metadata, but axes are rounded
+     to the nearest cell.
+2. **Coordinate convention** for STAR positions: RELION 5
+   (`rlnCenteredCoordinate{X,Y,Z}Angst`, Å from the tomogram centre) or pixels
+   from the corner (`rlnCoordinate{X,Y,Z}`). Leaning RELION 5 (Warp 2 uses
+   RELION-5-style files) — confirm against Warp's code or example files.
+3. **Motive-list format:** `.em` (teamtomo's `emfile`, small), RELION 5 STAR,
+   or both.
+4. **Vertices STAR columns** — proposal below; confirm.
+5. **`create-motl` details:** spacing (e.g. multiple of the helical rise, nm);
+   orientation from interpolated axes or the resampled curve's tangent; Euler
+   convention (which reference axis is the filament axis).
+6. Whether `starfile` can write a header comment.
+
+### Proposed vertices STAR
+
+It must not look like a RELION particle file:
+
+- Blocks are `data_cyltrace_vertices` and `data_cyltrace_parameters` (RELION
+  expects `data_particles` + `data_optics`).
+- A header comment says it is a cyltrace trace, not a particle list, and
+  points to `create-motl`.
+- No Euler angles: a filament direction has two angles and the spin around it
+  is arbitrary; choosing a convention is a subtomogram-averaging decision for
+  `create-motl`.
+
+| Column | Source | Meaning |
+| --- | --- | --- |
+| `rlnTomoName` | RELION | tomogram name |
+| `rlnHelicalTubeID` | RELION | filament ID (1-based, as in RELION) |
+| `rlnCenteredCoordinate{X,Y,Z}Angst` or `rlnCoordinate{X,Y,Z}` | RELION | physical position (Open 2) |
+| `rlnHelicalTrackLengthAngst` | RELION | distance along the filament from its first vertex |
+| `cyltraceVoxel{X,Y,Z}` | ours | integer voxel the tracer stepped to (exact, no origin convention) |
+| `cyltraceVertexIndex` | ours | order along the filament (0-based) |
+| `cyltraceIsSeed` | ours | 1 for the seed vertex, else 0 |
+| `cyltraceCorrelation` | ours | correlation at the vertex, in [-1, 1] |
+| `cyltraceContinuationQuality` | ours | step score S that reached the vertex (seed: mean of its neighbours) |
+| `cyltraceAxis{X,Y,Z}` | ours | template-axis unit vector at the vertex, from the orientation field |
+
+`data_cyltrace_parameters`: one row of key/value pairs — cyltrace version,
+input file names, voxel size and units, every `TraceParameters` value, and the
+orientation scheme (version, step, `min_angle_to_z`).
+
 ## Resuming
 
 Ask Claude to read this file and continue with `io/amira.py`
-(lattice I/O, spatial graphs, orientation decoding). Update this file at the end
+(lattice I/O, spatial graphs, orientation decoding), now read as
+validation-only code (see the output-format plan). Update this file at the end
 of each part.
