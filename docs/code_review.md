@@ -55,17 +55,15 @@ asked.
    above-threshold voxel re-traces the same filament (synthetic test: 31 lines
    vs 1 at min distance 2). Reference runs all use min distance > 0. Question
    for SJR/Amira: does Amira produce duplicates at min distance 0?
-2. **Border:** a line stops only when the *whole* cone is outside the volume;
-   a partly-outside cone continues with the inside candidates. Notes say "when
-   the cone leaves the volume" — interpretation not separately tested.
+2. ~~**Border:**~~ — a line stops only when the *whole* cone is outside the
+   volume; a partly-outside cone continues with the inside candidates. SJR
+   confirmed this is the right behaviour;
+   `test_partly_outside_cone_continues_to_volume_edge` now covers it.
 3. ~~`trace_lines` fails on CUDA tensors~~ — fixed by SJR (`torch.as_tensor`
    instead of `np.asarray`). SJR also made `validate()` report every invalid
    parameter at once.
-4. **Amira load check (SJR):** open a cyltrace empty graph (`define VERTEX 0`)
-   and a one-line graph in Amira. Confirms the writer and whether Amira
-   accepts empty graphs.
-5. Minor: redundant list comprehension at `_trace_from` (`neighbour_q`);
-   per-step GPU syncs cost speed only.
+4. ~~Minor: redundant list comprehension at `_trace_from` (`neighbour_q`)~~ —
+   removed. Per-step GPU syncs cost speed only; left as is.
 
 ## To do
 
@@ -76,7 +74,10 @@ asked.
    convenient (e.g. instead of `SpatialGraph` as the tracer's output), with
    conversion to and from Amira formats kept for validation, tests and users
    who want `.am` files. Decide what stays Amira-shaped (file I/O, the CLI's
-   output formats?) and what can change.
+   output formats?) and what can change. **Next to discuss.**
+2. **Amira load check (SJR, low priority — Amira compatibility is not
+   critical):** open a cyltrace empty graph (`define VERTEX 0`) and a one-line
+   graph in Amira. Confirms the writer and whether Amira accepts empty graphs.
 
 ## Resuming
 

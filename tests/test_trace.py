@@ -93,6 +93,18 @@ def test_gap_longer_than_cone_splits_line():
     assert len(trace_lines(corr, *x_aligned(), params(search_cone_length=25), 1.0)) == 1
 
 
+def test_partly_outside_cone_continues_to_volume_edge():
+    # Ridge on the volume's y = 0, z = 0 edge: three quarters of every cone lies
+    # outside. Tracing continues with the inside candidates and stops only when
+    # the whole cone is outside, i.e. at the first and last x voxel.
+    corr = ridge(SHAPE, [(0, 0)])
+    lines = trace_lines(corr, *x_aligned(), params(), voxel_size=1.0)
+    assert len(lines) == 1
+    pts = lines[0].points
+    np.testing.assert_array_equal(pts[:, 1:], 0)
+    np.testing.assert_array_equal(pts[:, 0], np.arange(SHAPE[2]))
+
+
 def test_thresholds():
     corr = ridge(SHAPE, [(30, 20)])
     assert trace_lines(corr, *x_aligned(), params(min_seed_correlation=100), 1.0) == []

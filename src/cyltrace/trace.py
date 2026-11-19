@@ -231,8 +231,7 @@ class _Tracer:
         if not fwd_pts and not bwd_pts:
             return None
         points = bwd_pts[::-1] + [seed.cpu().numpy()] + fwd_pts
-        neighbour_q = [q for q in (bwd_q[:1] + fwd_q[:1])]
-        seed_q = float(np.mean(neighbour_q))
+        seed_q = float(np.mean(bwd_q[:1] + fwd_q[:1]))  # mean of its neighbours
         quality = bwd_q[::-1] + [seed_q] + fwd_q
         return TracedLine(
             points=np.asarray(points, dtype=float),
