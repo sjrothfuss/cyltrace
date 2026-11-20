@@ -132,6 +132,58 @@ def test_correlate_argument_errors(tmp_path):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
 
 
+def _mask_mrc(path, data):
+    import mrcfile
+
+    with mrcfile.new(path, overwrite=True) as mrc:
+        mrc.set_data(data)
+
+
+def test_correlate_mask_zeroes_masked_region(tmp_path, capsys):
+    vol = _tube_mrc(tmp_path / "tomo.mrc")
+    mask = np.zeros(vol.shape, np.float32)
+    mask[:, :, 30:] = 10.0  # threshold at the middle of [0, 10]
+    _mask_mrc(tmp_path / "mask.mrc", mask)
+    args = _correlate_args(
+        tmp_path, tmp_path / "tomo.mrc", "--mask", str(tmp_path / "mask.mrc"),
+        "--float",
+    )  # fmt: skip
+    assert main(args) == 0
+    assert "37.5% of voxels excluded" in capsys.readouterr().err
+    from cyltrace.io.amira import read_lattice
+
+    cc = read_lattice(tmp_path / "out.CorrelationField.am").data
+    assert np.all(cc[:, :, 30:] == 0)
+    assert cc[16, 20, 20] > 0.5
+
+
+def test_correlate_mask_errors(tmp_path):
+    vol = _tube_mrc(tmp_path / "tomo.mrc")
+    _mask_mrc(tmp_path / "small.mrc", np.zeros((4, 4, 4), np.float32))
+    with pytest.raises(SystemExit, match="mask shape"):
+        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
+                             str(tmp_path / "small.mrc")))  # fmt: skip
+    # Byte masks: 0/1 reads the same signed or unsigned; 0/255 does not.
+    # (mrcfile writes uint8 as mode 6, so write int8 to get mode 0.)
+    byte_mask = np.zeros(vol.shape, np.int8)
+    byte_mask[:, :, 30:] = -1  # 255 read unsigned
+    _mask_mrc(tmp_path / "bytes.mrc", byte_mask)
+    with pytest.raises(SystemExit, match="mrc-bytes"):
+        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
+                             str(tmp_path / "bytes.mrc")))  # fmt: skip
+    from cyltrace.io.amira import read_lattice
+
+    cc_path = tmp_path / "out.CorrelationField.am"
+    assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
+                                str(tmp_path / "bytes.mrc"), "--mrc-bytes",
+                                "unsigned")) == 0  # fmt: skip
+    assert not read_lattice(cc_path).data[:, :, 30:].any()
+    _mask_mrc(tmp_path / "binary.mrc", (byte_mask != 0).astype(np.int8))
+    assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
+                                str(tmp_path / "binary.mrc"))) == 0  # fmt: skip
+    assert not read_lattice(cc_path).data[:, :, 30:].any()
+
+
 TILTS = np.arange(-52.0, 46.0, 4.0)
 
 

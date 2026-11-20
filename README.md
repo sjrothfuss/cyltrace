@@ -66,6 +66,12 @@ of the input's voxel size (Angstrom for MRC). Options:
 - `--tilt-axis y|x|xy` (`xy` = dual-axis) and `--axis-elevation DEG`.
 - `--min-angle-to-z DEG`: skip cylinder axes within DEG of z (faster; such
   filaments are mostly lost in the missing wedge anyway).
+- `--mask MASK.mrc`: exclusion mask, same shape as the input. CC is 0 wherever
+  the mask is above the middle of its value range (> 0.5 for a 0/1 mask).
+  Entirely masked tiles are skipped and the computation is cropped to the
+  unmasked region where that is cheaper; unmasked voxels get the same CC as
+  without the mask. A byte mask with values other than 0/1 needs
+  `--mrc-bytes`.
 - `--mrc-bytes signed|unsigned`: required for byte (mode 0) MRCs.
 - Large volumes are tiled automatically to fit GPU memory (`--tile-size` to
   override); results do not depend on tiling.

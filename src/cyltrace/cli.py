@@ -123,6 +123,14 @@ def _add_correlate_parser(sub) -> None:
         "cyltrace wedge measures it; default 0)",
     )
     p.add_argument(
+        "--mask",
+        metavar="MRC",
+        help="Exclusion mask, same shape as the input: CC is 0 wherever the "
+        "mask is above the middle of its value range (e.g. > 0.5 for a 0/1 "
+        "mask). Entirely masked tiles are skipped, and the computation is "
+        "cropped to the unmasked region where that is cheaper",
+    )
+    p.add_argument(
         "--mrc-bytes",
         choices=["signed", "unsigned"],
         help="How to read mode-0 MRC data (required for byte MRCs: the "
@@ -275,6 +283,37 @@ def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
     return AmiraLattice(data, tuple(bbox), "Angstrom")
 
 
+def _read_exclusion_mask(path: str, shape, mrc_bytes: str | None) -> np.ndarray:
+    """Boolean exclusion mask: True above the middle of the mask's value range."""
+    import mrcfile
+
+    with mrcfile.open(path, permissive=True) as mrc:
+        data = np.asarray(mrc.data)
+    if data.ndim != 3:
+        raise SystemExit(f"error: mask {path} is not a 3-D volume")
+    if data.shape != tuple(shape):
+        raise SystemExit(
+            f"error: mask shape {data.shape} differs from the input {tuple(shape)} "
+            "(z, y, x)"
+        )
+    if data.dtype.itemsize == 1:
+        if mrc_bytes is not None:
+            data = data.view(np.uint8 if mrc_bytes == "unsigned" else np.int8)
+        elif not np.isin(data.view(np.uint8), (0, 1)).all():
+            # 0/1 reads the same either way; 0/255 read as signed is 0/-1, which
+            # would invert the mask.
+            raise SystemExit(
+                "error: byte mask with values other than 0 and 1; pass "
+                "--mrc-bytes signed or --mrc-bytes unsigned"
+            )
+        else:
+            data = data.view(np.uint8)
+    if not np.isfinite(data).all():
+        raise SystemExit(f"error: mask {path} contains non-finite values")
+    lo, hi = float(data.min()), float(data.max())
+    return data > lo + 0.5 * (hi - lo)  # constant mask: excludes nothing
+
+
 def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
     """Missing wedge for ``correlate``: none, from the arguments, or estimated."""
     explicit = {
@@ -340,6 +379,13 @@ def _run_correlate(args) -> int:
         contrast=args.contrast,
     )
     devices = [d.strip() for d in args.devices.split(",") if d.strip()]
+    exclude = None
+    if args.mask:
+        exclude = _read_exclusion_mask(args.mask, image.data.shape, args.mrc_bytes)
+        print(
+            f"Mask {args.mask}: {exclude.mean():.1%} of voxels excluded",
+            file=sys.stderr,
+        )
     wedge = _correlate_wedge(args, image.data, devices[0])
     units = image.units or "file units"
     print(
@@ -361,6 +407,7 @@ def _run_correlate(args) -> int:
         wedge=wedge,
         devices=devices,
         tile_size=args.tile_size,
+        exclude=exclude,
     )
     codes = result.orientation_codes()
     if len(set(result.orientations.codes.tolist())) != len(result.orientations):

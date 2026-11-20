@@ -24,6 +24,10 @@ see docs/algorithm_notes.md):
   the actual tilt angles.
 - Output: the maximum CC over orientations and the index of the orientation
   that achieved it.
+- Exclusion mask (optional, not in Amira): CC is 0 at excluded voxels. The
+  FFT correlates a whole tile at once, so computation is skipped only for
+  tiles that are entirely excluded; voxels outside the mask get exactly the
+  values they would get without it.
 
 The volume is treated as periodic (as Amira's Fourier-space computation is);
 correlation values within half a template of the border are unreliable.
@@ -241,6 +245,7 @@ def cylinder_correlation(
     wedge_extension: float = DEFAULT_WEDGE_EXTENSION,
     devices: str | torch.device | list[str | torch.device] = "cpu",
     tile_size: int | None = None,
+    exclude: np.ndarray | torch.Tensor | None = None,
 ) -> CorrelationResult:
     """Correlate a volume with a cylinder at all half-sphere orientations.
 
@@ -260,6 +265,11 @@ def cylinder_correlation(
             into to bound memory. ``None``: the whole volume on CPU; on CUDA,
             the largest tiles that fit the smallest device's free memory.
             Results do not depend on tiling.
+        exclude: ``(Z, Y, X)`` boolean array, same shape as ``volume``; True
+            marks voxels whose CC is set to 0 (and orientation index to 0).
+            Tiles that are entirely excluded are not computed; pass
+            ``tile_size`` to let large excluded regions be skipped. Excluded
+            voxels still contribute intensity to their neighbours' CC.
 
     Returns:
         Maximum correlation and its orientation per voxel.
@@ -288,6 +298,16 @@ def cylinder_correlation(
         )
     if tile_size is not None and tile_size < 1:
         raise ValueError("tile_size must be positive")
+    if exclude is not None:
+        if isinstance(exclude, torch.Tensor):
+            exclude = exclude.detach().cpu().numpy()
+        exclude = np.asarray(exclude)
+        if exclude.shape != volume.shape:
+            raise ValueError(
+                f"exclude shape {exclude.shape} differs from volume {volume.shape}"
+            )
+        if exclude.dtype != bool:
+            raise ValueError(f"exclude must be boolean, got {exclude.dtype}")
     if wedge is not None:
         wedge.validate()
         if wedge_extension < 1:
@@ -311,12 +331,16 @@ def cylinder_correlation(
     else:
         tile_shape = _auto_tile_shape(vol.shape, h, devices)
     tiles = _tile_slices(vol.shape, tile_shape)
-    if len(tiles) > 1:
+    tiled = len(tiles) > 1
+    if exclude is not None:
+        tiles = _crop_tiles(tiles, exclude, h, tiled)
+        tiled = tiled or tiles != [(slice(None),) * 3]
+    if tiled and tiles:
         # Wrap-pad so each tile sees its periodic neighbourhood: tiling then
         # reproduces the whole-volume periodic result exactly.
         padded = torch.nn.functional.pad(vol[None, None], (h,) * 6, mode="circular")
         padded = padded[0, 0]
-    n_chunks = max(1, len(devices) // len(tiles))
+    n_chunks = max(1, len(devices) // max(len(tiles), 1))
     chunks = np.array_split(np.arange(len(orientations)), n_chunks)
     work = queue.Queue()
     for tile in tiles:
@@ -335,8 +359,8 @@ def cylinder_correlation(
                     tile, chunk = work.get_nowait()
                 except queue.Empty:
                     return
-                if len(tiles) == 1:
-                    block, core = vol, (slice(None),) * 3
+                if not tiled:
+                    block, core = vol, tile
                 else:
                     block = padded[tuple(slice(s.start, s.stop + 2 * h) for s in tile)]
                     core = tuple(slice(h, h + s.stop - s.start) for s in tile)
@@ -362,6 +386,10 @@ def cylinder_correlation(
         t.join()
     if errors:
         raise errors[0]
+    if exclude is not None:
+        mask = torch.from_numpy(exclude)
+        best[mask] = 0.0
+        best_index[mask] = 0
     return CorrelationResult(
         correlation=best.numpy(),
         orientation_index=best_index.numpy(),
@@ -399,6 +427,33 @@ def _tile_slices(shape, tile_shape) -> list[tuple[slice, slice, slice]]:
         for n, t in zip(shape, tile_shape)
     ]
     return [(z, y, x) for z in ranges[0] for y in ranges[1] for x in ranges[2]]
+
+
+def _crop_tiles(tiles, exclude, h, tiled) -> list[tuple[slice, slice, slice]]:
+    """Shrink each tile to the bounding box of its non-excluded voxels.
+
+    Entirely excluded tiles are dropped. Cropped tiles are computed with a
+    periodic halo like any tile, so values are unchanged. An untiled volume is
+    cropped only when the box plus its 2h halo is smaller than the volume;
+    otherwise it is returned as the single whole-volume tile ``(slice(None),)*3``.
+    """
+    cropped = []
+    for tile in tiles:
+        keep = ~exclude[tile]
+        if not keep.any():
+            continue
+        box = []
+        for axis, s in enumerate(tile):
+            other = tuple(a for a in range(3) if a != axis)
+            hit = np.flatnonzero(keep.any(axis=other))
+            start = s.start or 0
+            box.append(slice(start + int(hit[0]), start + int(hit[-1]) + 1))
+        cropped.append(tuple(box))
+    if not tiled and cropped:
+        size = math.prod(s.stop - s.start + 2 * h for s in cropped[0])
+        if size >= exclude.size:
+            return [(slice(None),) * 3]
+    return cropped
 
 
 class _TemplateMaker:
