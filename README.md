@@ -66,8 +66,10 @@ of the input's voxel size (Angstrom for MRC). Options:
 - `--tilt-axis y|x|xy` (`xy` = dual-axis) and `--axis-elevation DEG`.
 - `--min-angle-to-z DEG`: skip cylinder axes within DEG of z (faster; such
   filaments are mostly lost in the missing wedge anyway).
-- `--mask MASK.mrc`: exclusion mask, same shape as the input. CC is 0 wherever
-  the mask is above the middle of its value range (> 0.5 for a 0/1 mask).
+- `--mask MASK.mrc`: binary exclusion mask (e.g. 0/1), same shape as the
+  input. CC is 0 where the mask is set (above the middle of its value range).
+  Label maps with several values (e.g. one per membrane species) are not
+  supported: binarize them first.
   Entirely masked tiles are skipped and the computation is cropped to the
   unmasked region where that is cheaper; unmasked voxels get the same CC as
   without the mask. A byte mask with values other than 0/1 needs

@@ -125,9 +125,10 @@ def _add_correlate_parser(sub) -> None:
     p.add_argument(
         "--mask",
         metavar="MRC",
-        help="Exclusion mask, same shape as the input: CC is 0 wherever the "
-        "mask is above the middle of its value range (e.g. > 0.5 for a 0/1 "
-        "mask). Entirely masked tiles are skipped, and the computation is "
+        help="Binary exclusion mask (e.g. 0/1), same shape as the input: CC "
+        "is 0 where the mask is set, i.e. above the middle of its value range. "
+        "Label maps with several values are not supported: binarize them "
+        "first. Entirely masked tiles are skipped, and the computation is "
         "cropped to the unmasked region where that is cheaper",
     )
     p.add_argument(
