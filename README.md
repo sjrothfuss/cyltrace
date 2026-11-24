@@ -25,10 +25,41 @@ conda create -n cyltrace python=3.12 pip
 /path/to/envs/cyltrace/bin/python -m pip install -e ".[dev]"
 ```
 
+## Quick start: correlate and trace in one command
+
+```bash
+cyltrace run tomo.mrc --contrast dark --species microtubule
+```
+
+runs `correlate` and then `trace` on its output, writing
+`tomo.CorrelationField.am`, `tomo.OrientationField.am` and
+`tomo.CorrelationLines.am` next to the input. `run` takes every `correlate`
+and `trace` option below. Defaults shared by the commands:
+
+- `--species actin|microtubule`: preset template and tracing parameters
+  (`cyltrace.presets`, in nm, converted to the input's units). Any preset
+  value given explicitly (e.g. `--min-length 500`) overrides it. Without
+  `--species`, `--length`, `--outer-radius`, `--mask-radius` and
+  `--cone-length` are required.
+
+  | Preset (nm) | length | outer r | inner r | mask r | cone | angle | min step | min distance | min length |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `actin` | 42 | 4 | 0 | 8 | 100 | 37° | 0.1 | 10 | 70 |
+  | `microtubule` | 150 | 14 | 8.6 | 19 | 150 | 20° | 0.1 | 25 | 360 |
+
+- `--device`: comma-separated GPU indices (`0,1`), or `-1` for the CPU.
+  Default: all GPUs, or the CPU if there are none. Tracing uses the first.
+- `-o`: default is the input's path without its extension.
+- `--wedge`: default `estimate`, or `slices` / `solid` when `--tilt-angles` /
+  `--tilt-range` is given. Pass `--wedge none` for inputs without a missing
+  wedge (e.g. segmentations).
+- `--min-seed` / `--min-continuation`: default 80 % / 70 % of the
+  correlation field's maximum, with a note that this may not suit your data.
+
 ## Missing wedge from the tomogram (headless)
 
 ```bash
-cyltrace wedge tomo_bin2.rec --mrc-bytes signed --device cuda:0 -o tomo_est.tlt
+cyltrace wedge tomo_bin2.rec --mrc-bytes signed --device 0 -o tomo_est.tlt
 ```
 
 measures the tilt axis, its elevation (IMOD `XAXISTILT`), the tilt range and,
@@ -45,15 +76,15 @@ with `--wedge estimate` (below).
 cyltrace correlate tomo.rec -o tomo --mrc-bytes signed \
     --length 1500 --outer-radius 140 --inner-radius 86 --mask-radius 190 \
     --contrast dark \
-    --wedge slices --tilt-angles tomo_fid.tlt --tilt-axis y \
-    --devices cuda:0,cuda:1,cuda:2,cuda:3
+    --tilt-angles tomo_fid.tlt --tilt-axis y \
+    --device 0,1,2,3
 ```
 
 writes `tomo.CorrelationField.am` (byte, 255 × CC; `--float` for raw CC) and
 `tomo.OrientationField.am` (Amira orientation codes). Lengths are in the unit
 of the input's voxel size (Angstrom for MRC). Options:
 
-- `--wedge none|solid|slices`: no correction, Amira's solid wedge
+- `--wedge none|solid|slices` (default: see the quick start): no correction, Amira's solid wedge
   (`--tilt-range MIN MAX` or `--tilt-angles`), or one Fourier plane per tilt
   (`--tilt-angles`: IMOD `.tlt` preferred — it includes the alignment angle
   offset and omits excluded views — SerialEM `.mdoc`, or the output of
@@ -91,11 +122,15 @@ cyltrace trace \
     --min-seed 70 --min-continuation 55 \
     --cone-length 150 --cone-angle 20 --min-step 0.1 \
     --direction-coefficient 0.3 --min-distance 25 --min-length 360 \
-    --device cuda:0
+    --device 0
 ```
 
 Options map one-to-one onto Amira's *Trace Correlation Lines* ports; lengths
-are in the input files' units. The output opens in Amira as a spatial graph.
+are in the input files' units (nm in this example of Amira-exported fields;
+Å for fields written by `cyltrace correlate` from an MRC). With `--species`,
+`trace --correlation tomo.CorrelationField.am --orientation
+tomo.OrientationField.am --species microtubule` is enough. The output opens in
+Amira as a spatial graph.
 
 `--label-volume tomo.labels.mrc` also writes the centerlines as an
 instance-label volume (uint16 MRC, the correlation field's grid, voxel size

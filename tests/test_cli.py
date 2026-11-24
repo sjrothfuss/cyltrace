@@ -95,7 +95,7 @@ def test_trace_command_rejects_float_orientation(tmp_path):
 # --- correlate ------------------------------------------------------------------
 
 
-def _tube_mrc(path, dtype=np.float32):
+def _tube_mrc(path, dtype=np.float32, voxel_size=10.0):
     import mrcfile
 
     z, y, x = np.indices((32, 40, 48))
@@ -103,15 +103,17 @@ def _tube_mrc(path, dtype=np.float32):
     vol = ((rho >= 2) & (rho <= 4)).astype(dtype) * (100 if dtype != np.float32 else 1)
     with mrcfile.new(path, overwrite=True) as mrc:
         mrc.set_data(vol)
-        mrc.voxel_size = 10.0  # Angstrom
+        mrc.voxel_size = voxel_size  # Angstrom
     return vol
 
 
-def _correlate_args(tmp_path, src, *extra):
+def _correlate_args(tmp_path, src, *extra, wedge="none"):
+    # wedge "none" by default: the synthetic tubes have no missing wedge.
     return [
         "correlate", str(src), "-o", str(tmp_path / "out"),
         "--length", "160", "--outer-radius", "40", "--inner-radius", "20",
-        "--mask-radius", "60", "--angular-sampling", "15", *extra,
+        "--mask-radius", "60", "--angular-sampling", "15",
+        *(["--wedge", wedge] if wedge else []), *extra,
     ]  # fmt: skip
 
 
@@ -282,3 +284,108 @@ def test_correlate_estimate_excludes_wedge_options(tmp_path):
             main(_correlate_args(tmp_path, src, "--wedge", "estimate", *extra))
     with pytest.raises(SystemExit, match="needs --wedge estimate"):
         main(_correlate_args(tmp_path, src, "--estimate-from", str(src)))
+
+
+# --- defaults, devices, species presets, run ---------------------------------
+
+
+def test_device_parsing(monkeypatch):
+    import torch
+
+    from cyltrace.cli import _devices
+
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    assert _devices(None) == ["cuda:0", "cuda:1"]  # default: all GPUs
+    assert _devices("1") == ["cuda:1"]
+    assert _devices("1,0,1") == ["cuda:1", "cuda:0"]
+    assert _devices("-1") == ["cpu"]
+    with pytest.raises(SystemExit, match="can't find GPU 7, try changing"):
+        _devices("0,7")
+    with pytest.raises(SystemExit, match="cannot be combined"):
+        _devices("-1,0")
+    with pytest.raises(SystemExit, match="GPU indices"):
+        _devices("cuda:0")
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
+    assert _devices(None) == ["cpu"]  # no GPU: CPU
+
+
+def test_trace_defaults_output_and_thresholds(tmp_path, capsys):
+    _write_fields(tmp_path)  # c.am: peak 100
+    args = [
+        "trace", "--correlation", str(tmp_path / "c.am"),
+        "--orientation", str(tmp_path / "o.am"), "--cone-length", "20",
+        "--min-distance", "8", "--device", "-1",
+    ]  # fmt: skip
+    assert main(args) == 0
+    err = capsys.readouterr().err
+    assert "--min-seed not given; using 80% of the correlation maximum (100)" in err
+    assert "--min-continuation not given; using 70%" in err
+    graph = read_spatial_graph(tmp_path / "c.CorrelationLines.am")  # default -o
+    assert len(graph.edges) == 1
+
+
+def test_trace_species_preset_and_override(tmp_path, capsys):
+    _write_fields(tmp_path)  # units nm, voxel 2 nm
+    base = [
+        "trace", "--correlation", str(tmp_path / "c.am"),
+        "--orientation", str(tmp_path / "o.am"), "-o", str(tmp_path / "l.am"),
+    ]  # fmt: skip
+    with pytest.raises(SystemExit, match="--cone-length required"):
+        main(base)
+    assert main([*base, "--species", "actin", "--min-distance", "5"]) == 0
+    err = capsys.readouterr().err
+    # Preset values in nm (the input's units); the explicit option is not listed.
+    assert "actin preset (nm): cone length 100, cone angle 37, min step 0.1" in err
+    assert "min distance" not in err.split("actin preset")[1].splitlines()[0]
+    assert len(read_spatial_graph(tmp_path / "l.am").edges) == 1
+
+
+def test_correlate_wedge_default(tmp_path, capsys):
+    _tube_mrc(tmp_path / "tomo.mrc")
+    tlt = tmp_path / "a.tlt"
+    tlt.write_text("\n".join(str(a) for a in range(-60, 61, 3)))
+    src = tmp_path / "tomo.mrc"
+    assert (
+        main(_correlate_args(tmp_path, src, "--tilt-angles", str(tlt), wedge=None)) == 0
+    )
+    assert "wedge: slices" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="--tilt-axis needs --tilt-angles"):
+        main(_correlate_args(tmp_path, src, "--tilt-axis", "x", wedge=None))
+    # No wedge in the synthetic tube: the default estimate fails, with a hint.
+    with pytest.raises(SystemExit, match="pass --wedge none"):
+        main(_correlate_args(tmp_path, src, wedge=None))
+
+
+def test_correlate_requires_template_or_species(tmp_path):
+    _tube_mrc(tmp_path / "tomo.mrc")
+    with pytest.raises(
+        SystemExit, match="--length, --outer-radius, --mask-radius required"
+    ):
+        main(["correlate", str(tmp_path / "tomo.mrc"), "--wedge", "none"])
+
+
+def test_run_microtubule_preset_with_defaults(tmp_path, capsys):
+    # 60 A voxels make the microtubule preset fit the small synthetic volume.
+    _tube_mrc(tmp_path / "tomo.mrc", voxel_size=60.0)
+    args = [
+        "run", str(tmp_path / "tomo.mrc"), "--species", "microtubule",
+        "--wedge", "none", "--angular-sampling", "15", "--device", "-1",
+        "--label-volume", str(tmp_path / "tomo.labels.mrc"),
+        "--min-length", "1000",  # the preset's 3600 A exceeds the 2880 A tube
+    ]  # fmt: skip
+    assert main(args) == 0
+    err = capsys.readouterr().err
+    assert (
+        "microtubule preset (Angstrom): length 1500, outer radius 140, "
+        "mask radius 190, inner radius 86" in err
+    )
+    trace_preset = (
+        "microtubule preset (Angstrom): cone length 1500, cone angle 20, "
+        "min step 0.1, min distance 250\n"  # min length overridden
+    )
+    assert trace_preset in err
+    assert "--min-seed not given" in err
+    for suffix in ("CorrelationField.am", "OrientationField.am", "labels.mrc"):
+        assert (tmp_path / f"tomo.{suffix}").exists()  # default prefix
+    graph = read_spatial_graph(tmp_path / "tomo.CorrelationLines.am")
+    assert len(graph.edges) >= 1

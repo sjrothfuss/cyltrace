@@ -39,6 +39,8 @@ session has neither, and the repo is at `/home/user/cyltrace`.
   - `wedge.py` — missing-wedge models (solid, slice-wise via torch-fourier-slice), tilt-angle reading
   - `trace.py` — step 2 tracer (`trace_lines`, `TraceParameters`, `lines_to_spatial_graph`, `lines_to_label_volume`)
   - `evaluate.py` — Weber FPR/FNR point-matching between line sets
+  - `presets.py` — per-species template + tracing presets (nm) for `--species`
+  - `cli.py` — `cyltrace wedge | correlate | trace | run`
 - `tests/` — pytest; mark GPU tests `@pytest.mark.gpu`
 - `docs/` — algorithm notes (tracked)
 - `data/amira_reference/<dataset>/` — Amira ground truth (git-ignored; see `data/README.md`)

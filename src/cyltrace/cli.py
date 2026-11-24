@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from cyltrace.correlate import CylinderTemplate, cylinder_correlation
+from cyltrace.presets import SPECIES_PRESETS
 from cyltrace.io.amira import (
     AmiraLattice,
     orientation_code_table,
@@ -33,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_wedge_parser(sub)
     _add_correlate_parser(sub)
     _add_trace_parser(sub)
+    _add_run_parser(sub)
     args = parser.parse_args(argv)
     return args.func(args)
 
@@ -46,24 +48,53 @@ def _add_correlate_parser(sub) -> None:
             "half-sphere orientations and write Amira-compatible "
             "<prefix>.CorrelationField.am and <prefix>.OrientationField.am. "
             "Lengths are in the unit of the input's voxel size (file units for "
-            ".am, Angstrom for .mrc)."
+            ".am, Angstrom for .mrc); --species presets are converted to it."
         ),
     )
     p.add_argument("input", help="Tomogram, .am or .mrc")
-    p.add_argument("-o", "--output-prefix", required=True, help="Output prefix")
-    p.add_argument("--length", type=float, required=True, help="Cylinder length")
+    _add_prefix_arg(p)
+    _add_species_arg(p)
+    _add_correlate_args(p)
+    _add_device_arg(p)
+    p.set_defaults(func=_run_correlate)
+
+
+def _add_prefix_arg(p) -> None:
     p.add_argument(
-        "--outer-radius", type=float, required=True, help="Outer cylinder radius"
+        "-o",
+        "--output-prefix",
+        help="Output prefix (default: the input's path without its extension)",
     )
+
+
+def _add_species_arg(p) -> None:
+    p.add_argument(
+        "--species",
+        choices=sorted(SPECIES_PRESETS),
+        help="Use this species' preset template and tracing parameters (see "
+        "cyltrace.presets); any of them given explicitly overrides the preset",
+    )
+
+
+def _add_device_arg(p) -> None:
+    p.add_argument(
+        "--device",
+        help="Comma-separated GPU indices, e.g. 0,1; -1 for CPU (default: all "
+        "GPUs, or the CPU if there are none)",
+    )
+
+
+def _add_correlate_args(p) -> None:
+    """Template, wedge and correlation options (shared by correlate and run)."""
+    preset = " (required unless --species)"
+    p.add_argument("--length", type=float, help="Cylinder length" + preset)
+    p.add_argument("--outer-radius", type=float, help="Outer cylinder radius" + preset)
     p.add_argument(
         "--inner-radius",
         type=float,
-        default=0.0,
-        help="Inner radius (hollow cylinder); 0 for solid (default)",
+        help="Inner radius (hollow cylinder); default 0 (solid) or the preset",
     )
-    p.add_argument(
-        "--mask-radius", type=float, required=True, help="Mask cylinder radius"
-    )
+    p.add_argument("--mask-radius", type=float, help="Mask cylinder radius" + preset)
     p.add_argument(
         "--contrast",
         choices=["bright", "dark"],
@@ -91,12 +122,13 @@ def _add_correlate_parser(sub) -> None:
     p.add_argument(
         "--wedge",
         choices=["none", "solid", "slices", "estimate"],
-        default="none",
-        help="Missing-wedge correction: none (default), solid (Amira), "
-        "slices (one Fourier plane per tilt; needs --tilt-angles) or estimate "
-        "(measure axis, elevation and angles from the power spectrum as in "
-        "'cyltrace wedge', then slices, or solid if no angles are resolved; "
-        "excludes the other wedge options)",
+        help="Missing-wedge correction: none, solid (Amira), slices (one "
+        "Fourier plane per tilt; needs --tilt-angles) or estimate (measure "
+        "axis, elevation and angles from the power spectrum as in 'cyltrace "
+        "wedge', then slices, or solid if no angles are resolved; excludes the "
+        "other wedge options). Default: slices with --tilt-angles, solid with "
+        "--tilt-range, else estimate. Use none for segmentations and other "
+        "inputs without a missing wedge",
     )
     p.add_argument(
         "--estimate-from",
@@ -148,16 +180,10 @@ def _add_correlate_parser(sub) -> None:
         help="Write float CC in [-1, 1] instead of Amira's byte scale (255 x CC)",
     )
     p.add_argument(
-        "--devices",
-        default="cpu",
-        help="Comma-separated torch devices, e.g. cuda:0,cuda:1 (default cpu)",
-    )
-    p.add_argument(
         "--tile-size",
         type=int,
         help="Process in cubic tiles of this many voxels to bound GPU memory",
     )
-    p.set_defaults(func=_run_correlate)
 
 
 def _add_wedge_parser(sub) -> None:
@@ -193,14 +219,14 @@ def _add_wedge_parser(sub) -> None:
         metavar=("LOW", "HIGH"),
         help="Frequency band, cycles/voxel (default: chosen from the data)",
     )
-    p.add_argument("--device", default="cpu", help="Torch device (default cpu)")
+    _add_device_arg(p)
     p.set_defaults(func=_run_wedge)
 
 
 def _run_wedge(args) -> int:
     start = time.time()
     with _mapped_volume(args.input, args.mrc_bytes) as volume:
-        est = _estimate(volume, args.tile_size, args.band, args.device)
+        est = _estimate(volume, args.tile_size, args.band, _devices(args.device)[0])
 
     lo, hi = est.tilt_range
     print(f"tilt axis:       {est.tilt_axis}")
@@ -246,7 +272,13 @@ def _mapped_volume(path: str, mrc_bytes: str | None):
         yield volume
 
 
-def _estimate(volume, tile_size=512, band=None, device="cpu"):
+_NO_WEDGE_HINT = (
+    ". To skip missing-wedge correction (e.g. for segmentations or inputs "
+    "without a missing wedge), pass --wedge none"
+)
+
+
+def _estimate(volume, tile_size=512, band=None, device="cpu", hint=""):
     from cyltrace.wedge_estimate import estimate_wedge
 
     try:
@@ -257,7 +289,7 @@ def _estimate(volume, tile_size=512, band=None, device="cpu"):
             device=device,
         )
     except ValueError as err:
-        raise SystemExit(f"error: {err}") from None
+        raise SystemExit(f"error: {err}{hint}") from None
 
 
 def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
@@ -329,6 +361,18 @@ def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
         "--axis-elevation": args.axis_elevation,
     }
     given = [name for name, value in explicit.items() if value is not None]
+    if args.wedge is None:  # default: from the tilt information given, else estimate
+        if args.tilt_angles:
+            args.wedge = "slices"
+        elif args.tilt_range:
+            args.wedge = "solid"
+        else:
+            args.wedge = "estimate"
+            if given:
+                raise SystemExit(
+                    f"error: {', '.join(given)} needs --tilt-angles or "
+                    "--tilt-range (without them the wedge is estimated)"
+                )
     if args.estimate_from and args.wedge != "estimate":
         raise SystemExit("error: --estimate-from needs --wedge estimate")
     if args.wedge == "none":
@@ -341,9 +385,9 @@ def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
         start = time.time()
         if args.estimate_from:
             with _mapped_volume(args.estimate_from, args.mrc_bytes) as source:
-                est = _estimate(source, device=device)
+                est = _estimate(source, device=device, hint=_NO_WEDGE_HINT)
         else:
-            est = _estimate(volume, device=device)
+            est = _estimate(volume, device=device, hint=_NO_WEDGE_HINT)
         wedge = est.to_wedge()
         print(
             f"Estimated wedge from {args.estimate_from or args.input} in "
@@ -377,6 +421,14 @@ def _run_correlate(args) -> int:
     voxel = image.voxel_size
     if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
         raise SystemExit(f"error: voxel size must be isotropic, got {voxel}")
+    if args.output_prefix is None:
+        args.output_prefix = str(Path(args.input).with_suffix(""))
+    _apply_species(
+        args,
+        image.units,
+        required=("length", "outer_radius", "mask_radius"),
+        defaults={"inner_radius": 0.0},
+    )
     template = CylinderTemplate(
         length=args.length,
         outer_radius=args.outer_radius,
@@ -384,7 +436,7 @@ def _run_correlate(args) -> int:
         inner_radius=args.inner_radius,
         contrast=args.contrast,
     )
-    devices = [d.strip() for d in args.devices.split(",") if d.strip()]
+    devices = _devices(args.device)
     exclude = None
     if args.mask:
         exclude = _read_exclusion_mask(args.mask, image.data.shape, args.mrc_bytes)
@@ -447,12 +499,25 @@ def _add_trace_parser(sub) -> None:
             "Trace centerlines from an Amira Cylinder Correlation output "
             "(byte or float correlation field, ushort orientation codes) and "
             "write an Amira spatial graph. Lengths are in the unit of the "
-            "input files' coordinates."
+            "input files' coordinates; --species presets are converted to it."
         ),
     )
     p.add_argument("--correlation", required=True, help="CorrelationField .am")
     p.add_argument("--orientation", required=True, help="OrientationField .am")
-    p.add_argument("-o", "--output", required=True, help="Output spatial graph .am")
+    p.add_argument(
+        "-o",
+        "--output",
+        help="Output spatial graph .am (default: <prefix>.CorrelationLines.am, "
+        "<prefix> = the correlation file's path without .CorrelationField.am)",
+    )
+    _add_species_arg(p)
+    _add_trace_args(p)
+    _add_device_arg(p)
+    p.set_defaults(func=_run_trace)
+
+
+def _add_trace_args(p) -> None:
+    """Tracing options (shared by trace and run)."""
     p.add_argument(
         "--label-volume",
         metavar="MRC",
@@ -461,31 +526,29 @@ def _add_trace_parser(sub) -> None:
         "line, i.e. edge n-1 of the spatial graph; 0 is background",
     )
     p.add_argument(
-        "--min-seed", type=float, required=True, help="Minimum seed correlation"
+        "--min-seed",
+        type=float,
+        help="Minimum seed correlation (default: 80%% of the field's maximum)",
     )
     p.add_argument(
         "--min-continuation",
         type=float,
-        required=True,
-        help="Minimum continuation quality",
+        help="Minimum continuation quality (default: 70%% of the field's maximum)",
     )
     p.add_argument(
         "--cone-length",
         type=float,
-        required=True,
-        help="Search cone length = maximum step",
+        help="Search cone length = maximum step (required unless --species)",
     )
     p.add_argument(
         "--cone-angle",
         type=float,
-        default=37.0,
-        help="Full search cone angle, degrees (default 37)",
+        help="Full search cone angle, degrees (default 37 or the preset)",
     )
     p.add_argument(
         "--min-step",
         type=float,
-        default=0.1,
-        help="Minimum step as a fraction of cone length (default 0.1)",
+        help="Minimum step as a fraction of cone length (default 0.1 or the preset)",
     )
     p.add_argument(
         "--direction-coefficient",
@@ -496,19 +559,43 @@ def _add_trace_parser(sub) -> None:
     p.add_argument(
         "--min-distance",
         type=float,
-        default=0.0,
-        help="Exclusion radius around traced lines (default 0)",
+        help="Exclusion radius around traced lines (default 0 or the preset)",
     )
     p.add_argument(
         "--min-length",
         type=float,
-        default=0.0,
-        help="Drop lines shorter than this (default 0)",
+        help="Drop lines shorter than this (default 0 or the preset)",
     )
-    p.add_argument(
-        "--device", default="cpu", help="Torch device, e.g. cpu or cuda:0 (default cpu)"
+
+
+def _add_run_parser(sub) -> None:
+    p = sub.add_parser(
+        "run",
+        help="Correlate a tomogram and trace lines in one go (correlate + trace).",
+        description=(
+            "Run 'cyltrace correlate' and then 'cyltrace trace' on its output, "
+            "e.g. 'cyltrace run tomo.mrc --contrast dark --species microtubule'. "
+            "Writes <prefix>.CorrelationField.am, <prefix>.OrientationField.am "
+            "and <prefix>.CorrelationLines.am. Lengths are in the unit of the "
+            "input's voxel size (Angstrom for .mrc)."
+        ),
     )
-    p.set_defaults(func=_run_trace)
+    p.add_argument("input", help="Tomogram, .am or .mrc")
+    _add_prefix_arg(p)
+    _add_species_arg(p)
+    _add_correlate_args(p)
+    _add_trace_args(p)
+    _add_device_arg(p)
+    p.set_defaults(func=_run_run)
+
+
+def _run_run(args) -> int:
+    _run_correlate(args)
+    prefix = args.output_prefix  # resolved by _run_correlate
+    args.correlation = f"{prefix}.CorrelationField.am"
+    args.orientation = f"{prefix}.OrientationField.am"
+    args.output = f"{prefix}.CorrelationLines.am"
+    return _run_trace(args)
 
 
 def _run_trace(args) -> int:
@@ -526,6 +613,43 @@ def _run_trace(args) -> int:
     voxel = corr.voxel_size
     if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
         raise SystemExit(f"error: voxel size must be isotropic, got {voxel}")
+    if args.output is None:
+        name = Path(args.correlation).name
+        stem = (
+            name[: -len(".CorrelationField.am")]
+            if name.endswith(".CorrelationField.am")
+            else Path(name).stem
+        )
+        args.output = str(
+            Path(args.correlation).with_name(f"{stem}.CorrelationLines.am")
+        )
+    _apply_species(
+        args,
+        corr.units,
+        required=("cone_length",),
+        defaults={
+            "cone_angle": 37.0,
+            "min_step": 0.1,
+            "min_distance": 0.0,
+            "min_length": 0.0,
+        },
+    )
+    peak = float(corr.data.max())
+    for name, flag, fraction in (
+        ("min_seed", "--min-seed", 0.8),
+        ("min_continuation", "--min-continuation", 0.7),
+    ):
+        if getattr(args, name) is None:
+            setattr(args, name, fraction * peak)
+            print(
+                f"note: {flag} not given; using {fraction:.0%} of the correlation "
+                f"maximum ({peak:g}) = {fraction * peak:g}. This may not suit "
+                f"your data: set {flag} to control it.",
+                file=sys.stderr,
+            )
+    devices = _devices(args.device)
+    if len(devices) > 1:
+        print(f"note: tracing uses one device: {devices[0]}", file=sys.stderr)
 
     params = TraceParameters(
         min_seed_correlation=args.min_seed,
@@ -550,7 +674,7 @@ def _run_trace(args) -> int:
         orientation_code_table(),
         params,
         float(voxel[0]),
-        device=args.device,
+        device=devices[0],
     )
     graph = lines_to_spatial_graph(lines, corr.origin, float(voxel[0]), corr.units)
     write_spatial_graph(args.output, graph)
@@ -564,6 +688,65 @@ def _run_trace(args) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+def _devices(text: str | None) -> list[str]:
+    """Torch devices from ``--device``: GPU indices, -1 for CPU, None for all GPUs."""
+    import torch
+
+    n_gpus = torch.cuda.device_count()
+    if text is None:
+        return [f"cuda:{i}" for i in range(n_gpus)] or ["cpu"]
+    try:
+        ids = [int(t) for t in text.split(",") if t.strip()]
+    except ValueError:
+        raise SystemExit(
+            f"error: --device takes comma-separated GPU indices or -1 for CPU, "
+            f"not {text!r}"
+        ) from None
+    if not ids:
+        raise SystemExit("error: --device is empty")
+    if -1 in ids:
+        if len(ids) > 1:
+            raise SystemExit("error: --device -1 (CPU) cannot be combined with GPUs")
+        return ["cpu"]
+    for i in ids:
+        if not 0 <= i < n_gpus:
+            raise SystemExit(
+                f"error: can't find GPU {i}, try changing the `--device` argument"
+            )
+    return [f"cuda:{i}" for i in dict.fromkeys(ids)]
+
+
+def _apply_species(args, units: str | None, required, defaults) -> None:
+    """Fill unset options from the ``--species`` preset (converted from nm to
+    ``units``) or from ``defaults``; error on unset ``required`` options."""
+    names = (*required, *defaults)
+    unset = [n for n in names if getattr(args, n) is None]
+    if args.species and unset:
+        scale = _ANGSTROM_PER_UNIT.get((units or "").lower())
+        if scale is None:
+            raise SystemExit(
+                f"error: cannot convert the {args.species} preset (nm) to the "
+                f"input's units ({units!r}); give "
+                + ", ".join("--" + n.replace("_", "-") for n in unset)
+            )
+        preset = SPECIES_PRESETS[args.species].in_units(scale / 10)
+        for n in unset:
+            setattr(args, n, preset[n])
+        values = ", ".join(f"{n.replace('_', ' ')} {preset[n]:g}" for n in unset)
+        print(f"{args.species} preset ({units}): {values}", file=sys.stderr)
+        return
+    missing = [n for n in required if getattr(args, n) is None]
+    if missing:
+        raise SystemExit(
+            "error: "
+            + ", ".join("--" + n.replace("_", "-") for n in missing)
+            + " required (or use --species)"
+        )
+    for n, value in defaults.items():
+        if getattr(args, n) is None:
+            setattr(args, n, value)
 
 
 # Ångström per unit, for MRC headers (voxel size and origin are in Å).
