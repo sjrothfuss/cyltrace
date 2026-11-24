@@ -9,10 +9,11 @@ method of Rigort et al. (2012, *J. Struct. Biol.* 177:135–144) and Weber et al
 
 **Status:** both steps reproduce Amira on reference data — cylinder
 correlation (`cyltrace correlate`) and line tracing (`cyltrace trace`) — and
-run headless on multiple GPUs. Beyond Amira: a slice-wise missing wedge from
-the actual tilt angles, the missing wedge (tilt axis, its elevation, every
-tilt angle) measured from the tomogram's power spectrum, and an optional
-restricted orientation search. See
+run headless on multiple GPUs, separately or together (`cyltrace run`, with
+`--species` presets). Beyond Amira: a slice-wise missing wedge from the actual
+tilt angles, the missing wedge (tilt axis, its elevation, every tilt angle)
+measured from the tomogram's power spectrum, an optional restricted
+orientation search, an exclusion mask, and a centerline label volume. See
 [docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and
 what is still open.
 
@@ -84,7 +85,8 @@ writes `tomo.CorrelationField.am` (byte, 255 × CC; `--float` for raw CC) and
 `tomo.OrientationField.am` (Amira orientation codes). Lengths are in the unit
 of the input's voxel size (Angstrom for MRC). Options:
 
-- `--wedge none|solid|slices` (default: see the quick start): no correction, Amira's solid wedge
+- `--wedge none|solid|slices` (default: see the quick start): no correction,
+  Amira's solid wedge
   (`--tilt-range MIN MAX` or `--tilt-angles`), or one Fourier plane per tilt
   (`--tilt-angles`: IMOD `.tlt` preferred — it includes the alignment angle
   offset and omits excluded views — SerialEM `.mdoc`, or the output of

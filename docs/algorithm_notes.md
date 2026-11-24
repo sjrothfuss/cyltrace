@@ -303,7 +303,9 @@ rises from 0.372 (Amira's ±60° solid) to 0.395 (`.tlt` slices: 0.391).
 
 `cyltrace correlate --wedge estimate` runs the estimate first (on the input,
 or on `--estimate-from` for denoised/cropped inputs) and uses slices, or solid
-when no angles are resolved; it excludes the explicit wedge options.
+when no angles are resolved; it excludes the explicit wedge options. It is the
+default (since 2026-11-24) unless `--tilt-angles` (→ slices) or `--tilt-range`
+(→ solid) is given; inputs without a missing wedge need `--wedge none`.
 
 ## To do
 
@@ -338,7 +340,8 @@ when no angles are resolved; it excludes the explicit wedge options.
 - **Quality (candidate):** valid-region normalization at the volume border
   instead of periodic wrap.
 - **Quality (candidate):** Multiple Hypothesis Tracing.
-- **Versatility:** headless CLI — *done* (`cyltrace correlate`, `cyltrace trace`).
+- **Versatility:** headless CLI — *done* (`cyltrace correlate`, `cyltrace trace`,
+  both in one go with `cyltrace run`; `--species` presets in `cyltrace.presets`).
 
 Step 2 is a greedy sequential algorithm, so its GPU speed-up will come from
 batching the similarity evaluation inside each cone, not from multi-GPU.

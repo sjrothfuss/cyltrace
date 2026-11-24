@@ -1,4 +1,8 @@
-"""Command-line interface: ``cyltrace <command> ...``."""
+"""Command-line interface: ``cyltrace <command> ...``.
+
+Commands: ``wedge`` (estimate the missing wedge), ``correlate`` (step 1),
+``trace`` (step 2) and ``run`` (correlate, then trace its output).
+"""
 
 from __future__ import annotations
 
@@ -11,7 +15,6 @@ from pathlib import Path
 import numpy as np
 
 from cyltrace.correlate import CylinderTemplate, cylinder_correlation
-from cyltrace.presets import SPECIES_PRESETS
 from cyltrace.io.amira import (
     AmiraLattice,
     orientation_code_table,
@@ -19,6 +22,7 @@ from cyltrace.io.amira import (
     write_lattice,
     write_spatial_graph,
 )
+from cyltrace.presets import SPECIES_PRESETS
 from cyltrace.trace import (
     TraceParameters,
     lines_to_label_volume,
@@ -279,6 +283,7 @@ _NO_WEDGE_HINT = (
 
 
 def _estimate(volume, tile_size=512, band=None, device="cpu", hint=""):
+    """Run ``estimate_wedge``; a failure exits with its message plus ``hint``."""
     from cyltrace.wedge_estimate import estimate_wedge
 
     try:
@@ -353,7 +358,11 @@ def _read_exclusion_mask(path: str, shape, mrc_bytes: str | None) -> np.ndarray:
 
 
 def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
-    """Missing wedge for ``correlate``: none, from the arguments, or estimated."""
+    """Missing wedge for ``correlate``: none, from the arguments, or estimated.
+
+    Resolves an unset ``args.wedge`` in place: slices with ``--tilt-angles``,
+    solid with ``--tilt-range``, else estimate.
+    """
     explicit = {
         "--tilt-angles": args.tilt_angles,
         "--tilt-range": args.tilt_range,
@@ -417,6 +426,8 @@ def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
 
 
 def _run_correlate(args) -> int:
+    """``cyltrace correlate``. Fills ``args.output_prefix`` and unset template
+    options (``--species`` preset or defaults) in place; ``run`` relies on it."""
     image = _read_volume(args.input, args.mrc_bytes)
     voxel = image.voxel_size
     if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
@@ -494,10 +505,11 @@ def _run_correlate(args) -> int:
 def _add_trace_parser(sub) -> None:
     p = sub.add_parser(
         "trace",
-        help="Trace lines from Amira correlation + orientation fields.",
+        help="Trace lines from correlation + orientation fields (.am).",
         description=(
-            "Trace centerlines from an Amira Cylinder Correlation output "
-            "(byte or float correlation field, ushort orientation codes) and "
+            "Trace centerlines from the output of 'cyltrace correlate' or "
+            "Amira's Cylinder Correlation (byte or float correlation field, "
+            "ushort orientation codes, AmiraMesh) and "
             "write an Amira spatial graph. Lengths are in the unit of the "
             "input files' coordinates; --species presets are converted to it."
         ),
@@ -528,7 +540,8 @@ def _add_trace_args(p) -> None:
     p.add_argument(
         "--min-seed",
         type=float,
-        help="Minimum seed correlation (default: 80%% of the field's maximum)",
+        help="Minimum seed correlation, on the field's scale (255 x CC unless "
+        "correlate --float; default: 80%% of the field's maximum)",
     )
     p.add_argument(
         "--min-continuation",
@@ -590,6 +603,7 @@ def _add_run_parser(sub) -> None:
 
 
 def _run_run(args) -> int:
+    """``cyltrace run``: correlate, then trace the fields it wrote."""
     _run_correlate(args)
     prefix = args.output_prefix  # resolved by _run_correlate
     args.correlation = f"{prefix}.CorrelationField.am"
@@ -599,6 +613,9 @@ def _run_run(args) -> int:
 
 
 def _run_trace(args) -> int:
+    """``cyltrace trace``. Fills ``args.output``, unset tracing options
+    (``--species`` preset or defaults) and unset thresholds (80 % / 70 % of
+    the correlation maximum) in place."""
     corr = read_lattice(args.correlation)
     orient = read_lattice(args.orientation)
     if corr.data.shape != orient.data.shape:

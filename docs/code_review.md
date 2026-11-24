@@ -11,9 +11,11 @@ asked.
 1. `trace.py` — part 1 (setup, cone) ✅ · part 2 (tracing loop) ✅ · part 3 (`lines_to_spatial_graph`) ✅
 2. `io/amira.py` ⏭ **next** — `.am` lattices, spatial graphs, orientation-code decoding
 3. `evaluate.py` — FPR/FNR point matching (what "validated" means)
-4. `cli.py` — `trace` command (wires 1–3 together)
+4. `cli.py` — `trace` command (wires 1–3 together), with its `--species`,
+   `--device` and threshold defaults (`_apply_species`, `_devices`)
 5. `correlate.py` → `wedge.py` → `wedge_estimate.py` (step 1)
-6. Rest of `cli.py`; each module's tests after the module
+6. Rest of `cli.py` (`correlate`, `run`, `wedge`; wedge default) and
+   `presets.py`; each module's tests after the module
 
 ## Done so far
 
@@ -86,6 +88,17 @@ asked.
    comparison runs on that machine: check orientation (y flips have bitten
    before), label values and that the volume is usable. Voxel-for-voxel
    agreement with Amira is not required.
+5. **Time tracing on GPU vs CPU (GPU server).** `trace` (and the trace half
+   of `run`) now defaults to the first GPU, but the tracer synchronizes with
+   the GPU at every step (per-candidate-cone work is small), so the CPU may
+   well be faster. Time `cyltrace trace` with `--device 0` and `--device -1`
+   on a reference dataset; if the CPU wins, make it `trace`'s default (keep
+   GPUs as `correlate`'s default).
+6. **First real end-to-end `cyltrace run` on the GPU server.** Device
+   handling was tested only with a simulated GPU count, and `--species`
+   presets only on small synthetic volumes. Also check whether the 80 % /
+   70 % threshold defaults (relative to the field's single brightest voxel)
+   behave on real data; a high percentile would resist outliers.
 
 ## Output-format plan (discussed 2026-11-19)
 
@@ -102,7 +115,9 @@ validation code.
   uint16 index (encoding open, below).
 - **One threshold scale:** correlation in [-1, 1] everywhere. An Amira byte
   field (0–255) is divided by 255 on reading; continuation quality scales with
-  it. CLI defaults (e.g. `--min-seed`) change accordingly.
+  it. Explicit thresholds (`--min-seed`, `--min-continuation`) change scale
+  accordingly; their defaults (80 % / 70 % of the field's maximum) are
+  relative and need no change.
 - **`--amira` flag** (not `--debug`) writes Amira `.am` outputs as well, for
   side-by-side comparison with Amira. `trace` reads `.am` or `.mrc`, chosen by
   file extension (step-2 validation feeds Amira's own fields to our tracer).
