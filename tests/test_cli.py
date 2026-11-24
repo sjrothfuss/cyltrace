@@ -53,6 +53,39 @@ def test_trace_command_writes_empty_graph_when_no_lines(tmp_path, capsys):
     assert "Traced 0 lines" in capsys.readouterr().err
 
 
+def test_trace_command_writes_label_volume(tmp_path, capsys):
+    import mrcfile
+
+    _write_fields(tmp_path)
+    vol = tmp_path / "labels.mrc"
+    assert main(_args(tmp_path, "--min-distance", "8", "--label-volume", str(vol))) == 0
+    assert str(vol) in capsys.readouterr().err
+    with mrcfile.open(vol) as mrc:
+        labels = mrc.data.copy()
+        voxel = mrc.voxel_size
+        origin = mrc.header.origin
+    assert labels.dtype == np.uint16 and labels.shape == (30, 40, 80)
+    assert float(voxel.x) == pytest.approx(20.0)  # 2 nm in Angstrom
+    assert float(origin.x) == pytest.approx(1000.0)  # 100 nm, centre of voxel 0
+    assert set(np.unique(labels)) == {0, 1}
+    # Label 1 = edge 0 of the graph: its points' voxels are labelled.
+    pts = read_spatial_graph(tmp_path / "lines.am").edge_points(0)
+    idx = np.rint((pts - [100, 0, 0]) / 2.0).astype(int)
+    assert np.all(labels[idx[:, 2], idx[:, 1], idx[:, 0]] == 1)
+    assert np.count_nonzero(labels) == np.ptp(idx[:, 0]) + 1  # one voxel per x
+
+
+def test_trace_command_label_volume_without_lines(tmp_path):
+    import mrcfile
+
+    _write_fields(tmp_path)
+    args = _args(tmp_path, "--label-volume", str(tmp_path / "labels.mrc"))
+    args[args.index("--min-seed") + 1] = "200"
+    assert main(args) == 0
+    with mrcfile.open(tmp_path / "labels.mrc") as mrc:
+        assert not mrc.data.any()
+
+
 def test_trace_command_rejects_float_orientation(tmp_path):
     _write_fields(tmp_path, orientation_dtype=np.float32)
     with pytest.raises(SystemExit, match="ushort"):

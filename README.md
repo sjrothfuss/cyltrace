@@ -97,6 +97,13 @@ cyltrace trace \
 Options map one-to-one onto Amira's *Trace Correlation Lines* ports; lengths
 are in the input files' units. The output opens in Amira as a spatial graph.
 
+`--label-volume tomo.labels.mrc` also writes the centerlines as an
+instance-label volume (uint16 MRC, the correlation field's grid, voxel size
+and origin in Å), like Amira's *Convert Geometry to Label*: one-voxel,
+26-connected lines, label n = the n-th traced line (edge n − 1 of the spatial
+graph), 0 = background. Where lines cross, the line traced first keeps the
+voxel. More than 65 535 lines is an error.
+
 From Python:
 
 ```python
@@ -110,6 +117,7 @@ params = TraceParameters(min_seed_correlation=70, min_continuation_quality=55,
                          min_distance=25, min_length=360)
 lines = trace_lines(corr.data, orient.data, orientation_code_table(), params,
                     voxel_size=float(corr.voxel_size[0]), device="cuda:0")
+labels = lines_to_label_volume(lines, corr.data.shape)  # from cyltrace.trace
 ```
 
 ## Test

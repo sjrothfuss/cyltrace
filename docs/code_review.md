@@ -115,7 +115,8 @@ validation code.
   numba, scikit-learn, seaborn, …).
 - The run parameters go in the STAR. Amira keeps them in the spatial graph's
   history (`Parameter:...`); our `.am` writer currently does not write them.
-- **`trace` also writes a centerline volume** (discussed 2026-11-24), like
+- **`trace` also writes a centerline volume** (discussed and implemented
+  2026-11-24: `lines_to_label_volume`, `trace --label-volume`), like
   Amira's *Convert Geometry to Label* (`HxDiscretizeData`), which SJR has used
   for masking (MTs out of the actin correlation field), as input to
   `ais pick` / DG's oversampling code, and for viewing.
@@ -124,6 +125,11 @@ validation code.
   - **Instance labels by default** (uint16, mode 6): label n = the filament
     with `rlnHelicalTubeID` n in the STAR.
   - More than 65 535 filaments: error "too many filaments".
+  - MRC voxel size and origin in Å (converted from the input's units; unknown
+    units are written unconverted with a warning). Origin = centre of voxel
+    0, matching how cyltrace reads MRC origins.
+  - Until the vertices STAR exists, label n = edge n − 1 of the `.am`
+    spatial graph.
   - **No dilation option.**
   - Not matched to Amira voxel-for-voxel; it only has to be usable.
   - Rasterizing onto another grid (e.g. `--reference tomo.mrc` when tracing

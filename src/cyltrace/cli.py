@@ -18,7 +18,12 @@ from cyltrace.io.amira import (
     write_lattice,
     write_spatial_graph,
 )
-from cyltrace.trace import TraceParameters, lines_to_spatial_graph, trace_lines
+from cyltrace.trace import (
+    TraceParameters,
+    lines_to_label_volume,
+    lines_to_spatial_graph,
+    trace_lines,
+)
 from cyltrace.wedge import MissingWedge, read_tilt_angles
 
 
@@ -449,6 +454,13 @@ def _add_trace_parser(sub) -> None:
     p.add_argument("--orientation", required=True, help="OrientationField .am")
     p.add_argument("-o", "--output", required=True, help="Output spatial graph .am")
     p.add_argument(
+        "--label-volume",
+        metavar="MRC",
+        help="Also write the centerlines as an instance-label volume (uint16 "
+        "MRC, same grid as the correlation field): label n is the n-th traced "
+        "line, i.e. edge n-1 of the spatial graph; 0 is background",
+    )
+    p.add_argument(
         "--min-seed", type=float, required=True, help="Minimum seed correlation"
     )
     p.add_argument(
@@ -542,13 +554,47 @@ def _run_trace(args) -> int:
     )
     graph = lines_to_spatial_graph(lines, corr.origin, float(voxel[0]), corr.units)
     write_spatial_graph(args.output, graph)
+    if args.label_volume:
+        _write_label_volume(args.label_volume, lines, corr)
     total = sum(line.length(float(voxel[0])) for line in lines)
     print(
         f"Traced {len(lines)} lines, total length {total:.4g} {units}, "
-        f"in {time.time() - start:.1f} s -> {args.output}",
+        f"in {time.time() - start:.1f} s -> {args.output}"
+        + (f", {args.label_volume}" if args.label_volume else ""),
         file=sys.stderr,
     )
     return 0
+
+
+# Ångström per unit, for MRC headers (voxel size and origin are in Å).
+_ANGSTROM_PER_UNIT = {
+    "angstrom": 1.0, "a": 1.0, "å": 1.0, "nm": 10.0, "um": 1e4, "µm": 1e4,
+}  # fmt: skip
+
+
+def _write_label_volume(path: str, lines, corr: AmiraLattice) -> None:
+    """Write traced lines as a uint16 instance-label MRC on ``corr``'s grid."""
+    import mrcfile
+
+    try:
+        labels = lines_to_label_volume(lines, corr.data.shape)
+    except ValueError as err:
+        if "too many filaments" in str(err):
+            raise SystemExit("error: too many filaments") from None
+        raise
+    scale = _ANGSTROM_PER_UNIT.get((corr.units or "").lower())
+    if scale is None:
+        print(
+            f"warning: unknown units {corr.units!r}; {path} gets voxel size and "
+            "origin in the input's units, not Angstrom",
+            file=sys.stderr,
+        )
+        scale = 1.0
+    with mrcfile.new(path, overwrite=True) as mrc:
+        mrc.set_data(labels)
+        mrc.voxel_size = tuple(float(v) * scale for v in corr.voxel_size)
+        # Origin = centre of voxel 0, as cyltrace reads MRC origins.
+        mrc.header.origin = tuple(float(o) * scale for o in corr.origin)
 
 
 if __name__ == "__main__":

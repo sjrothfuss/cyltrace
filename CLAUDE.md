@@ -37,7 +37,7 @@ session has neither, and the repo is at `/home/user/cyltrace`.
   - `correlate.py` — step 1 cylinder correlation (`cylinder_correlation`, `CylinderTemplate`, Amira-compatible orientations)
   - `wedge_estimate.py` — tilt axis / elevation / angles from a tomogram's power spectrum
   - `wedge.py` — missing-wedge models (solid, slice-wise via torch-fourier-slice), tilt-angle reading
-  - `trace.py` — step 2 tracer (`trace_lines`, `TraceParameters`, `lines_to_spatial_graph`)
+  - `trace.py` — step 2 tracer (`trace_lines`, `TraceParameters`, `lines_to_spatial_graph`, `lines_to_label_volume`)
   - `evaluate.py` — Weber FPR/FNR point-matching between line sets
 - `tests/` — pytest; mark GPU tests `@pytest.mark.gpu`
 - `docs/` — algorithm notes (tracked)
