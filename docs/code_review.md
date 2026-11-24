@@ -72,6 +72,20 @@ asked.
 2. **Amira load check (SJR, low priority — Amira compatibility is not
    critical):** open a cyltrace empty graph (`define VERTEX 0`) and a one-line
    graph in Amira. Confirms the writer and whether Amira accepts empty graphs.
+3. **Centerline volumes as `--mask` input.** We will likely want a traced
+   centerline volume (e.g. microtubules) as the exclusion mask of a later run
+   (e.g. actin), as in SJR's Amira workflow. `--mask` currently requires a
+   binary mask (threshold at half the range), so an instance-label volume
+   would leave low IDs unmasked. Options: a binary output switch on `trace`,
+   or the whole-number rule (integer-valued mask → exclude > 0; fractional →
+   half the range; `--mask-threshold` override). Masks also usually need
+   dilating; cyltrace writes no dilation option (decided), so that happens
+   downstream or in `correlate`.
+4. **Test the centerline volume on the workstation (SJR adding an Amira
+   `HxDiscretizeData` example volume there).** It is not in git, so the
+   comparison runs on that machine: check orientation (y flips have bitten
+   before), label values and that the volume is usable. Voxel-for-voxel
+   agreement with Amira is not required.
 
 ## Output-format plan (discussed 2026-11-19)
 
@@ -101,6 +115,23 @@ validation code.
   numba, scikit-learn, seaborn, …).
 - The run parameters go in the STAR. Amira keeps them in the spatial graph's
   history (`Parameter:...`); our `.am` writer currently does not write them.
+- **`trace` also writes a centerline volume** (discussed 2026-11-24), like
+  Amira's *Convert Geometry to Label* (`HxDiscretizeData`), which SJR has used
+  for masking (MTs out of the actin correlation field), as input to
+  `ais pick` / DG's oversampling code, and for viewing.
+  - Same shape, voxel size and origin as the correlation field; one-voxel,
+    26-connected lines drawn between consecutive vertices.
+  - **Instance labels by default** (uint16, mode 6): label n = the filament
+    with `rlnHelicalTubeID` n in the STAR.
+  - More than 65 535 filaments: error "too many filaments".
+  - **No dilation option.**
+  - Not matched to Amira voxel-for-voxel; it only has to be usable.
+  - Rasterizing onto another grid (e.g. `--reference tomo.mrc` when tracing
+    on a resampled tomogram) is left out for now.
+  - Crossings: where two filaments' drawn segments share a voxel, the first
+    traced (stronger seed) keeps it. Exclusion does not prevent this: only
+    vertices are checked against it, a step can jump an exclusion capsule
+    narrower than the cone length, and `min_distance = 0` excludes nothing.
 
 ### Open
 
