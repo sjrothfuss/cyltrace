@@ -1,0 +1,40 @@
+# ISSUES
+
+Problems found while running cyltrace on real data. Each entry has the evidence, the cause as far as it is known, and a workaround. Fix one, then mark it **Fixed** with the commit; don't delete it.
+
+---
+
+## 1. CC far above 1 on sparse inputs such as easymode segmentations (float32 round-off in the local variance)
+
+**Status:** open. Found 2026-11-30 in the first field trial (IsoNet2 Super Crops of Great Fourteen P74, P58 and Position_8). Run dir: `/data4gpu/spencer_4/synaptic_actin/isonet2_segmentation_trial/`.
+
+**Symptom.** `cyltrace correlate` on easymode actin predictions (uint16, values 0–254, 99.4% zeros) reports `max CC 9.973` (P74) and `max CC 23.347` (P58). A normalised correlation coefficient must lie in [−1, 1]. In the byte field, every such voxel saturates at 255, so it passes any seed threshold and seeds spurious lines.
+
+**Evidence (P74, `--float`, 50 nm × r 4 nm cylinder, mask r 7 nm, no wedge):**
+- 796 voxels have CC > 1 and 170 have CC > 2.
+- Most sit where the segmentation is empty: the local std over an 11³ box is 0 at the median and 0.04 at the 90th percentile.
+- Dense tomogram inputs are not affected: the same crops correlated directly give a max CC of 0.74–0.92.
+
+**Cause.** In `_correlate_block` (`src/cyltrace/correlate.py`, ~L440–472), the local variance under the mask is computed in float32 as `E[x²] − E[x]²`, with both terms from FFT convolutions (`f_img2 * f_mask`, `f_img * f_mask`).
+- **Cancellation.** In an all-zero region the true variance is 0. The two FFT results carry round-off proportional to the total energy of the block, which is large because nearby voxels are up to 254. The difference is therefore round-off of order 1e-4 in standardised units.
+- **Threshold too small.** The default `std_threshold` is 1e-5 in input units, so `var_threshold = (1e-5 / std)²` is ~1e-12 after standardisation (global std ≈ 10). It cannot catch this. The `max(var_threshold, 1e-12)` floor doesn't either.
+- **Result.** `cc = numerator / (n_mask · sqrt(local_var))` divides one round-off term by the square root of another and can come out at any size.
+
+**Workaround (used in the trial).** Pass `--threshold 0.1`, which is in input units. On P74 this removes every CC > 1 (max CC 0.893). It zeroes only voxels whose mask neighbourhood is essentially empty: 2,097 of 95,533 voxels above the seed level (CC > 0.416) were lost, and those were the artefacts.
+
+**Possible fixes, for whoever picks this up:**
+1. Compute the local mean and variance FFTs (or the whole block) in float64. This costs memory; check the ~62 B/voxel budget in `_estimate_block_bytes`/tiling.
+2. Make the threshold relative, e.g. zero CC where `local_var < eps · mean(local_var)` or `< eps` times the global variance, rather than an absolute input-unit std.
+3. Subtract a smoothed local mean before squaring, or reduce the dynamic range some other way, so `E[x²]` and `E[x]²` are not large and nearly equal.
+4. As a guard, warn (or fail) when `max CC > 1 + 1e-3`, and clamp to [−1, 1] before the byte conversion. Clamping alone would hide the bug, so pair it with a warning.
+
+**Tests to add:**
+- A sparse synthetic volume, e.g. a few bright cylinders in zeros with values up to 255. Assert `|CC| ≤ 1` everywhere and that the cylinders still score highest.
+- Check whether Amira itself shows this on `data/amira_reference/easymode_actin_ltp_p26`. Its input is sparse too, but it is sbyte 0–127 with a mask applied before tracing.
+
+---
+
+## 2. Notes from the same trial (not bugs; possibly worth documenting)
+
+- **Header origin is used.** `correlate` takes the MRC header origin into the `.am` BoundingBox, so traced coordinates are in full-volume Ångström when the input is an IMOD-style subvolume (origin = start × pixel). easymode output has origin 0, so traces of a crop and of its easymode map end up in different coordinate systems. The README doesn't say which convention is used; document it.
+- **Seed thresholds relative to the field max are fragile.** "0.8 × field max" (SJR actin) depends on one voxel. On IsoNet2 maps with `--wedge none`, the max comes from residual missing-wedge streaks along Z, so P74 traced 12 lines, all near-vertical. With `--wedge slices` it traced 146 lines, almost all in-plane. A percentile-based or masked-field seed threshold might be more robust; this is a workflow question, not a code bug.
