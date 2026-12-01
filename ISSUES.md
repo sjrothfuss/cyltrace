@@ -38,3 +38,32 @@ Problems found while running cyltrace on real data. Each entry has the evidence,
 
 - **Header origin is used.** `correlate` takes the MRC header origin into the `.am` BoundingBox, so traced coordinates are in full-volume Ångström when the input is an IMOD-style subvolume (origin = start × pixel). easymode output has origin 0, so traces of a crop and of its easymode map end up in different coordinate systems. The README doesn't say which convention is used; document it.
 - **Seed thresholds relative to the field max are fragile.** "0.8 × field max" (SJR actin) depends on one voxel. On IsoNet2 maps with `--wedge none`, the max comes from residual missing-wedge streaks along Z, so P74 traced 12 lines, all near-vertical. With `--wedge slices` it traced 146 lines, almost all in-plane. A percentile-based or masked-field seed threshold might be more robust; this is a workflow question, not a code bug.
+
+---
+
+## 3. Amira asks for units on every `.am` written from an MRC input (`Coordinates "Angstrom"` is not an Amira unit)
+
+**Status:** open. Found 2026-12-01 when loading the trial's traces in Amira (screenshot: `/data4gpu/spencer_4/synaptic_actin/reference_material/Pasted 2026-12-01 at 09.57.46.tiff`).
+
+**Symptom.** When a cyltrace graph is opened (e.g. `isonet2_segmentation_trial/traces/Position_8_easymode.CorrelationLines.am`), Amira shows a "Units Editor" box: *"No units found in <file>. Use: nanometer [nm]"*. It appears for every file, so the user has to pick a unit by hand each time.
+
+**Cause.** `cli.py` `_read_volume` (line ~275) labels MRC-derived lattices `AmiraLattice(data, bbox, "Angstrom")`. `write_lattice` and `write_spatial_graph` then emit `Units { Coordinates "Angstrom" }`. Amira doesn't recognise that string and treats the file as unit-less.
+- Amira's own files in `data/amira_reference/` use `Coordinates "nm"` (`MicrotubuleExample.CorrelationLines.am`, `actin_p74/P74_psd_crop.CorrelationField.am`, `easymode_actin_ltp_p26/...CorrelationLines.am`).
+- Every unit in the tests is `"nm"`, so this path was never checked against Amira.
+- Files read from `.am` keep their own units and are not affected.
+
+**Fix (verified in Amira, 2026-12-01).** Write `Coordinates "Å"`, latin-1 encoded (byte 0xC5). Coordinates stay in Å, unchanged.
+- Test files differing only in that byte (`isonet2_segmentation_trial/for_amira_20261201/unitstest_*`):
+  - The latin-1 file opens with no dialog.
+  - The UTF-8 file (0xC3 0x85) still brings up the dialog.
+  - Once loaded, both graphs look identical and overlay the tomogram.
+- `write_spatial_graph` and `write_lattice` already encode as latin-1, so the fix is only the label. Use `"Å"` in `cli.py` `_read_volume` instead of `"Angstrom"`.
+- Keep the encoding latin-1. Check that the reader decodes 0xC5 back to `"Å"`.
+- Accept `"Angstrom"` as an alias on read, so existing files still round-trip.
+- Add a test that pins the emitted bytes (`Coordinates "\xc5"`). Update the README line "Angstrom for .mrc" if needed.
+- Not needed: converting to nm.
+
+**Workaround.** In the dialog, choose "ångström [Å]" (at the bottom of the list).
+Or replace the label in existing files: `sed -i 's/Coordinates "Angstrom"/Coordinates "\xc5"/' file.am` (GNU sed). The traces then line up with the tomogram (confirmed by the user, 2026-12-01). The dialog only relabels the numbers: Position_8 shows 2786…8947 either way.
+
+Downstream files built with the same convention (`isonet2_segmentation_trial/sta/20261130-analyze_scores.py`, `units="Angstrom"`) have the same problem. They should follow whatever unit string is adopted here.
