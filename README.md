@@ -2,13 +2,9 @@
   <img src="docs/logo/harold_logo.svg" alt="A purple crayon labelled Harold, drawing a line" width="600">
 </p>
 
-# cyltrace
+# Harold's cyltrace (beta)
 
-GPU-accelerated reimplementation of the cylinder-correlation + filament-tracing
-method of Rigort et al. (2012, *J. Struct. Biol.* 177:135–144) and Weber et al.
-(2012, *J. Struct. Biol.* 178:129–138), as shipped in Amira's
-`Cylinder Correlation` and `Trace Correlation Lines` modules. `cyltrace` is a
-working name.
+Harold uses cylinder correlation and tracing to create filamentous objects out of your tomograms or segmentations.
 
 **Status:** both steps reproduce Amira on reference data and run headless,
 correlation on multiple GPUs. Beyond Amira: a slice-wise missing wedge from the
@@ -17,6 +13,10 @@ spectrum, a restricted orientation search, an exclusion mask, species presets
 and a centerline label volume. See
 [docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and
 what is still open.
+
+## Citing
+
+If you use Harold in your research, please cite both this repository and the original algorithm source; Weber et al. *J Struct Biol.* 2012.[^weber]
 
 ## Install
 
@@ -168,16 +168,20 @@ To trace Amira's fields instead, read them with
 `cyltrace.io.amira.read_lattice` and pass `orientation_code_table()` as the
 directions.
 
-## Test
+## History
 
-```bash
-/path/to/envs/cyltrace/bin/python -m pytest
-```
+The algorithm reimplemented here was first published in 2012 by Weber et al.[^weber] who used it to trace microtubules. It was applied to actin by Rigort et al.[^rigort] that same year. Subsequently, it was shipped in Amira's
+XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules. 
 
-Tests against Amira reference outputs run when `data/amira_reference/` is
-present (see [data/README.md](data/README.md)) and are skipped otherwise, as
-are GPU tests without a GPU.
+Initially, Harold was designed to be a pixel-perfect recreation of Amira's outputs. Once that was achieved, we made a few changes to improve speed and missing wedge compensation so that it now matches Amira to within 1-3 voxels and is likely more accurate.
 
-## License
+## Support
 
-MIT — see [LICENSE](LICENSE).
+If you have any [issues](https://github.com/sjrothfuss/cyltrace/issues) or questions, please reach out. I would love nothing more than to hear that you tried Harold.
+
+SJ Rothfuss spencer.j.rothfuss [at] vanderbilt.edu 
+
+*S.D.G.*
+
+[^weber]: Weber et al. (2012), *J. Struct. Biol.* 178:129–138. https://www.sciencedirect.com/science/article/pii/S1047847711003509
+[^rigort]: Rigort et al. (2012), *J. Struct. Biol.* 177:135–144. https://www.sciencedirect.com/science/article/pii/S1047847711002516
