@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo/harold_logo.svg" alt="A purple crayon labelled Harold, drawing a line" width="600">
+</p>
+
 # cyltrace
 
 GPU-accelerated reimplementation of the cylinder-correlation + filament-tracing
