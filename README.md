@@ -169,10 +169,12 @@ directions.
 
 ## History
 
-The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin filament networks in cryo-electron tomograms. Weber et al.[^weber] adapted it that same year to trace microtubules, adding missing-wedge compensation to the template. Subsequently, it was shipped in Amira's
-XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules. 
+The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin. 
+Later that same year, Weber et al.[^weber] adapted it to trace microtubules and adding missing-wedge compensation to the template.
+Subsequently, it was shipped in Amira's XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules. 
 
-Initially, Harold was designed to be a pixel-perfect recreation of Amira's outputs. Once that was achieved, we made a few changes to improve speed and missing wedge compensation so that it now matches Amira to within 1-3 voxels and is likely more accurate.
+Initially, Harold was built to be a pixel-perfect recreation of Amira's outputs. 
+Once that was achieved, we made a few changes to improve speed and missing-wedge modeling so that it now matches Amira to within 1-3 voxels and is likely more accurate.
 
 ## Support
 
