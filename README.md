@@ -15,7 +15,7 @@ what is still open.
 
 ## Citing
 
-If you use Harold in your research, please cite both this repository and the original algorithm source; Weber et al. *J Struct Biol.* 2012.[^weber]
+If you use Harold in your research, please cite this repository and the papers the algorithm comes from: Rigort et al. *J Struct Biol.* 2012[^rigort] and Weber et al. *J Struct Biol.* 2012.[^weber]
 
 ## Install
 
@@ -169,7 +169,7 @@ directions.
 
 ## History
 
-The algorithm reimplemented here was first published in 2012 by Weber et al.[^weber] who used it to trace microtubules. It was applied to actin by Rigort et al.[^rigort] that same year. Subsequently, it was shipped in Amira's
+The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin filament networks in cryo-electron tomograms. Weber et al.[^weber] adapted it that same year to trace microtubules, adding missing-wedge compensation to the template. Subsequently, it was shipped in Amira's
 XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules. 
 
 Initially, Harold was designed to be a pixel-perfect recreation of Amira's outputs. Once that was achieved, we made a few changes to improve speed and missing wedge compensation so that it now matches Amira to within 1-3 voxels and is likely more accurate.
@@ -182,5 +182,5 @@ SJ Rothfuss spencer.j.rothfuss [at] vanderbilt.edu
 
 *S.D.G.*
 
-[^weber]: Weber et al. (2012), *J. Struct. Biol.* 178:129–138. https://www.sciencedirect.com/science/article/pii/S1047847711003509
 [^rigort]: Rigort et al. (2012), *J. Struct. Biol.* 177:135–144. https://www.sciencedirect.com/science/article/pii/S1047847711002516
+[^weber]: Weber et al. (2012), *J. Struct. Biol.* 178:129–138. https://www.sciencedirect.com/science/article/pii/S1047847711003509
