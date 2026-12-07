@@ -12,3 +12,6 @@ data/**
 !data/README.md
 reference/**
 !reference/README.md
+
+# Logo font, downloaded by docs/logo/make_logo.py
+docs/logo/fonts/
