@@ -99,6 +99,23 @@ asked.
    presets only on small synthetic volumes. Also check whether the 80 % /
    70 % threshold defaults (relative to the field's single brightest voxel)
    behave on real data; a high percentile would resist outliers.
+7. **Investigate a relative stopping threshold.** VolTrac (Rusu et al. 2012,
+   *J. Struct. Biol.* 178:121–128, doi:10.1016/j.jsb.2012.03.001; in
+   Situs/Sculptor) traces actin in cryo-ET without a precomputed correlation
+   field: a genetic algorithm places a cylinder template (continuous
+   position and rotation, fitness = CC with the denoised, locally normalized
+   density) as a seed, then a bidirectional expansion with half-size
+   templates follows the filament, re-fitting the axis, until the score falls
+   below a set fraction of **that filament's own seed score** (75 % used; 50–70 %
+   for α-helices); a 6 nm "tabu" radius keeps later seeds off traced
+   filaments. The relative stop adapts to local contrast, whereas our
+   `min_continuation_quality` is one absolute value for the whole tomogram
+   (default 70 % of the field maximum). Try an optional per-line stop
+   (continue while S ≥ fraction × the seed's C), alone or with the absolute
+   one, and compare line counts/lengths and FPR/FNR on the reference data and
+   on a tomogram with uneven contrast. On Rigort's expert-annotated actin
+   sub-volume VolTrac reached 70 % / 59 % (predictions matching experts /
+   experts found) vs 79 % / 60 % for Rigort's algorithm.
 
 ## Output-format plan (discussed 2026-11-19)
 
