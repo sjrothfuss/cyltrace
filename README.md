@@ -6,10 +6,9 @@
 
 Harold uses cylinder correlation and tracing to create filamentous objects out of your tomograms or segmentations.
 
-**Status:** both steps reproduce Amira on reference data and run headless,
-correlation on multiple GPUs. Beyond Amira: a slice-wise missing wedge from the
+**Status and features:** both steps (`correlate` and `trace`) reproduce Amira on reference tomograms and segmentations and run headless on multiple GPUs. Beyond Amira: a slice-wise missing wedge from the
 actual tilt angles, the missing wedge measured from the tomogram's power
-spectrum, a restricted orientation search, an exclusion mask, species presets
+spectrum, a restricted orientation search, an exclusion mask option, microtubule/actin species presets
 and a centerline label volume. See
 [docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and
 what is still open.
