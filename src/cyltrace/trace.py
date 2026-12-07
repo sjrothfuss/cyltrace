@@ -231,8 +231,7 @@ class _Tracer:
         if not fwd_pts and not bwd_pts:
             return None
         points = bwd_pts[::-1] + [seed.cpu().numpy()] + fwd_pts
-        neighbour_q = [q for q in (bwd_q[:1] + fwd_q[:1])]
-        seed_q = float(np.mean(neighbour_q))
+        seed_q = float(np.mean(bwd_q[:1] + fwd_q[:1]))  # mean of its neighbours
         quality = bwd_q[::-1] + [seed_q] + fwd_q
         return TracedLine(
             points=np.asarray(points, dtype=float),
@@ -357,3 +356,62 @@ def lines_to_spatial_graph(
         },
         units=units,
     )
+
+
+def lines_to_label_volume(
+    lines: list[TracedLine], shape: tuple[int, int, int]
+) -> np.ndarray:
+    """Rasterize traced lines into an instance-label volume of centerlines.
+
+    Consecutive vertices are joined by one-voxel-thick, 26-connected lines:
+    one voxel per step along the axis of largest change, the other coordinates
+    rounded to the nearest voxel. Line ``i`` of ``lines`` (0-based) gets label
+    ``i + 1``; background is 0. Where lines share a voxel, the earlier line in
+    ``lines`` keeps it (``trace_lines`` returns lines in seed order, strongest
+    seed first).
+
+    Args:
+        lines: Traced lines; points are voxel indices ``(x, y, z)``.
+        shape: ``(Z, Y, X)`` shape of the volume the lines were traced in.
+
+    Returns:
+        ``(Z, Y, X)`` uint16 label volume.
+
+    Raises:
+        ValueError: More than 65 535 lines (uint16 labels), or a point outside
+            ``shape``.
+    """
+    labels = np.zeros(shape, dtype=np.uint16)
+    if len(lines) > np.iinfo(np.uint16).max:
+        raise ValueError(f"too many filaments for uint16 labels: {len(lines)} > 65535")
+    if not lines:
+        return labels
+    shape_xyz = np.asarray(shape[::-1])
+    flat, owner = [], []
+    for i, line in enumerate(lines):
+        voxels = _rasterize_polyline(np.rint(line.points).astype(np.int64))
+        if ((voxels < 0) | (voxels >= shape_xyz)).any():
+            raise ValueError(f"line {i} has points outside the volume {shape}")
+        x, y, z = voxels.T
+        flat.append(np.ravel_multi_index((z, y, x), shape))
+        owner.append(np.full(len(voxels), i + 1, dtype=np.uint16))
+    flat, owner = np.concatenate(flat), np.concatenate(owner)
+    # np.unique returns each voxel's first occurrence: the earliest line.
+    flat, first = np.unique(flat, return_index=True)
+    labels.reshape(-1)[flat] = owner[first]
+    return labels
+
+
+def _rasterize_polyline(points: np.ndarray) -> np.ndarray:
+    """26-connected voxels ``(x, y, z)`` along a polyline of integer points."""
+    if len(points) == 1:
+        return points
+    voxels = [points[:1]]
+    for a, b in zip(points[:-1], points[1:]):
+        n = int(np.abs(b - a).max())
+        if n == 0:
+            continue
+        t = np.arange(1, n + 1)[:, None] / n
+        # floor(v + 0.5) rounds halves up, unlike np.rint's round-half-even.
+        voxels.append(np.floor(a + (b - a) * t + 0.5).astype(np.int64))
+    return np.concatenate(voxels)

@@ -143,6 +143,77 @@ def test_tiling_does_not_change_result():
     assert np.mean(tiled.orientation_index == whole.orientation_index) > 0.999
 
 
+def _record_blocks(monkeypatch):
+    """Record the shape of every block _correlate_block is asked to compute."""
+    import cyltrace.correlate as correlate
+
+    shapes, original = [], correlate._correlate_block
+
+    def recording(block, *args):
+        shapes.append(tuple(block.shape))
+        return original(block, *args)
+
+    monkeypatch.setattr(correlate, "_correlate_block", recording)
+    return shapes
+
+
+@pytest.mark.parametrize("tile_size", [None, 24])
+def test_exclude_zeroes_correlation_and_keeps_the_rest(monkeypatch, tile_size):
+    vol = tube_volume((1, 2, 0), noise=0.5)  # shape (40, 48, 56)
+    whole = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    z, y, x = np.indices(vol.shape)
+    ball = (x - 44) ** 2 + (y - 24) ** 2 + (z - 20) ** 2 < 36
+    if tile_size is None:
+        exclude = np.ones(vol.shape, bool)
+        exclude[10:30, 14:34, 36:56] = False  # small kept box ...
+    else:
+        exclude = np.zeros(vol.shape, bool)
+        exclude[:, :, :30] = True  # ... or a large excluded slab
+    exclude |= ball
+    shapes = _record_blocks(monkeypatch)
+    res = cylinder_correlation(
+        vol, MT, 1.0, angular_sampling=30, tile_size=tile_size, exclude=exclude
+    )
+    assert np.all(res.correlation[exclude] == 0)
+    assert np.all(res.orientation_index[exclude] == 0)
+    np.testing.assert_allclose(
+        res.correlation[~exclude], whole.correlation[~exclude], atol=1e-4
+    )
+    keep = res.orientation_index[~exclude] == whole.orientation_index[~exclude]
+    assert keep.mean() > 0.999
+    h = template_half_width(MT, 1.0)
+    if tile_size is None:
+        # Cropped to the kept box plus its halo (42^3 < 40 x 48 x 56 voxels).
+        assert shapes == [(20 + 2 * h,) * 3]
+    else:
+        # 2 x 2 x 3 tiles; the tiles with x < 24 are skipped, x 24-47 cropped.
+        assert len(shapes) == 2 * 2 * 2
+        assert sorted({s[2] for s in shapes}) == [8 + 2 * h, 18 + 2 * h]
+
+
+def test_exclude_everything_or_nothing(monkeypatch):
+    vol = tube_volume((1, 0, 0))
+    shapes = _record_blocks(monkeypatch)
+    res = cylinder_correlation(
+        vol, MT, 1.0, angular_sampling=30, exclude=np.ones(vol.shape, bool)
+    )
+    assert shapes == [] and not res.correlation.any()
+    whole = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    none = cylinder_correlation(
+        vol, MT, 1.0, angular_sampling=30, exclude=np.zeros(vol.shape, bool)
+    )
+    np.testing.assert_array_equal(none.correlation, whole.correlation)
+    assert shapes[-1] == vol.shape  # whole volume, no halo
+
+
+def test_exclude_validation():
+    vol = tube_volume((1, 0, 0))
+    with pytest.raises(ValueError, match="shape"):
+        cylinder_correlation(vol, MT, 1.0, exclude=np.zeros((4, 4, 4), bool))
+    with pytest.raises(ValueError, match="boolean"):
+        cylinder_correlation(vol, MT, 1.0, exclude=np.zeros(vol.shape))
+
+
 def test_wedge_lowers_mismatch_for_wedged_data():
     """A tube imaged with a missing wedge matches a wedge-corrected template better."""
     from cyltrace.wedge import apply_wedge, wedge_weights

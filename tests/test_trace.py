@@ -10,7 +10,13 @@ from cyltrace.io.amira import (
     read_spatial_graph,
     write_spatial_graph,
 )
-from cyltrace.trace import TraceParameters, lines_to_spatial_graph, trace_lines
+from cyltrace.trace import (
+    TracedLine,
+    TraceParameters,
+    lines_to_label_volume,
+    lines_to_spatial_graph,
+    trace_lines,
+)
 
 SHAPE = (40, 60, 120)  # (z, y, x)
 
@@ -93,6 +99,18 @@ def test_gap_longer_than_cone_splits_line():
     assert len(trace_lines(corr, *x_aligned(), params(search_cone_length=25), 1.0)) == 1
 
 
+def test_partly_outside_cone_continues_to_volume_edge():
+    # Ridge on the volume's y = 0, z = 0 edge: three quarters of every cone lies
+    # outside. Tracing continues with the inside candidates and stops only when
+    # the whole cone is outside, i.e. at the first and last x voxel.
+    corr = ridge(SHAPE, [(0, 0)])
+    lines = trace_lines(corr, *x_aligned(), params(), voxel_size=1.0)
+    assert len(lines) == 1
+    pts = lines[0].points
+    np.testing.assert_array_equal(pts[:, 1:], 0)
+    np.testing.assert_array_equal(pts[:, 0], np.arange(SHAPE[2]))
+
+
 def test_thresholds():
     corr = ridge(SHAPE, [(30, 20)])
     assert trace_lines(corr, *x_aligned(), params(min_seed_correlation=100), 1.0) == []
@@ -139,6 +157,61 @@ def test_input_validation():
         trace_lines(corr, index, dirs, params(search_cone_angle=200), 1.0)
     with pytest.raises(ValueError, match="shorter than one voxel"):
         trace_lines(corr, index, dirs, params(search_cone_length=0.5), 1.0)
+
+
+def _line(*points):
+    pts = np.asarray(points, dtype=float)
+    return TracedLine(points=pts, quality=np.ones(len(pts)), seed_index=0)
+
+
+def test_label_volume_draws_connected_one_voxel_lines():
+    line = _line((0, 0, 0), (3, 1, 2), (3, 5, 2))  # (x, y, z)
+    labels = lines_to_label_volume([line], (4, 7, 5))
+    z, y, x = np.nonzero(labels)
+    voxels = np.stack([x, y, z], 1)
+    assert len(voxels) == 4 + 4  # one voxel per step along the longest axis
+    for p in line.points.astype(int):
+        assert labels[p[2], p[1], p[0]] == 1  # every vertex is drawn
+    # 26-connected chain: walk it from the first vertex.
+    seen, todo = {(0, 0, 0)}, [(0, 0, 0)]
+    remaining = {tuple(v) for v in voxels}
+    while todo:
+        c = np.array(todo.pop())
+        for v in list(remaining - seen):
+            if np.abs(np.array(v) - c).max() == 1:
+                seen.add(v)
+                todo.append(v)
+    assert seen == remaining
+
+
+def test_label_volume_crossing_keeps_earlier_line():
+    first = _line((0, 5, 5), (10, 5, 5))
+    second = _line((5, 0, 5), (5, 10, 5))
+    labels = lines_to_label_volume([first, second], (11, 11, 11))
+    assert labels[5, 5, 5] == 1
+    assert np.count_nonzero(labels == 1) == 11
+    assert np.count_nonzero(labels == 2) == 10  # lost the shared voxel
+
+
+def test_label_volume_errors_and_empty():
+    assert not lines_to_label_volume([], (3, 4, 5)).any()
+    with pytest.raises(ValueError, match="outside"):
+        lines_to_label_volume([_line((0, 0, 0), (5, 0, 0))], (3, 4, 5))
+    with pytest.raises(ValueError, match="too many filaments"):
+        lines_to_label_volume([_line((0, 0, 0), (1, 0, 0))] * 65536, (3, 4, 5))
+
+
+def test_label_volume_of_traced_ridges():
+    corr = ridge(SHAPE, [(20, 20), (40, 20)])
+    lines = trace_lines(corr, *x_aligned(), params(), voxel_size=1.0)
+    labels = lines_to_label_volume(lines, SHAPE)
+    assert set(np.unique(labels)) == {0, 1, 2}
+    for i, line in enumerate(lines):  # straight lines along x
+        y, z = line.points[0, 1:].astype(int)
+        x0, x1 = line.points[:, 0].min().astype(int), line.points[:, 0].max()
+        expected = np.zeros(SHAPE, bool)
+        expected[z, y, x0 : int(x1) + 1] = True
+        np.testing.assert_array_equal(labels == i + 1, expected)
 
 
 def test_spatial_graph_export(tmp_path):
