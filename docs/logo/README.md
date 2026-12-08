@@ -7,7 +7,6 @@ A purple crayon labelled "Harold", after *Harold and the Purple Crayon*.
 | `harold_logo.svg`, `harold_logo.png` | Wide logo (PNG 2000 × 660) |
 | `harold_favicon.svg`, `harold_favicon.png` | Square icon: the crayon tip with an H (PNG 512 × 512) |
 | `favicon.ico` | 16, 32 and 48 px |
-| `apple-touch-icon.png` | 180 × 180 |
 
 Lettering: Libre Baskerville Bold (SIL Open Font License), converted to
 outlines, so the SVGs need no font installed.

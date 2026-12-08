@@ -2,7 +2,6 @@
 // Playwright's Chromium:  node render.js
 //   harold_logo.png       2000 x 660 (2x)
 //   harold_favicon.png    512 x 512
-//   apple-touch-icon.png  180 x 180
 //   favicon.ico           16, 32 and 48 px (PNG entries)
 // Each size is rasterized from the SVG directly, not downscaled.
 const { chromium } = require('playwright');
@@ -48,7 +47,6 @@ function ico(pngs) {
 
   out('harold_logo.png', await render(browser, logo, 1000, 330, 2));
   out('harold_favicon.png', await render(browser, favicon, 512, 512));
-  out('apple-touch-icon.png', await render(browser, favicon, 180, 180));
   const small = [];
   for (const n of [16, 32, 48]) small.push([n, await render(browser, favicon, n, n)]);
   out('favicon.ico', ico(small));
