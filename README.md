@@ -6,12 +6,9 @@
 
 Harold uses cylinder correlation and tracing to create filamentous objects out of your tomograms or segmentations.
 
-**Status and features:** both steps (`correlate` and `trace`) reproduce Amira on reference tomograms and segmentations and run headless on multiple GPUs. Beyond Amira: a slice-wise missing wedge from the
-actual tilt angles, the missing wedge measured from the tomogram's power
-spectrum, a restricted orientation search, an exclusion mask option, microtubule/actin species presets
-and a centerline label volume. See
-[docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and
-what is still open.
+**Status and features:** both steps (`correlate` and `trace`) reproduce Amira on reference tomograms and segmentations and run headless on multiple GPUs.
+Beyond Amira: a slice-wise missing wedge from the actual tilt angles, the missing wedge measured from the tomogram's power spectrum, a restricted orientation search, an exclusion mask option, microtubule/actin species presets and a centerline label volume. 
+See [docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and what is still open.
 
 ## Citing
 
@@ -27,7 +24,7 @@ python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 python -m pip install -e ".[dev]"
 ```
 
-This installs the `cyltrace` command (`/path/to/envs/cyltrace/bin/cyltrace`).
+This installs the `cyltrace` command.
 
 ## Quick start
 
@@ -171,11 +168,11 @@ directions.
 ## History
 
 The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin. 
-Later that same year, Weber et al.[^weber] adapted it to trace microtubules and adding missing-wedge compensation to the template.
+Later that same year, Weber et al.[^weber] adapted it to trace microtubules and added missing-wedge compensation.
 Subsequently, it was shipped in Amira's XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules. 
 
-Initially, Harold was built to be a pixel-perfect recreation of Amira's outputs. 
-Once that was achieved, we made a few changes to improve speed and missing-wedge modeling so that it now matches Amira to within 1-3 voxels and is likely more accurate.
+Initially, Harold was built as a pixel-perfect recreation of Amira's outputs. 
+Once that was achieved, we made a few changes to improve speed and missing-wedge modeling such that it now matches Amira to within 1-3 voxels and is likely more accurate.
 
 ## Support
 
