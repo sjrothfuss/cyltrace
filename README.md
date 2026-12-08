@@ -22,10 +22,10 @@ conda activate haroldcyltrace
 python -m pip install "git+https://github.com/sjrothfuss/cyltrace.git"
 ```
 
-If you can't access GPUs after installing, you may need to install the torch CUDA build that matches your local drivers separately. Driver 550 on cu126 works for me.
+If you can't access GPUs after installing, you may need to install the torch CUDA build that matches your local drivers separately. Driver 550 on cu126 works for me. `nvidia-smi` shows your driver version; NVIDIA's [CUDA release notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) list the minimum driver for each CUDA version (a driver runs any build of its CUDA major version, e.g. 550 runs cu126), and PyTorch's [install selector](https://pytorch.org/get-started/locally/) gives the command for each build.
 
 ```bash
-python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+python -m pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
 ## Quick start
