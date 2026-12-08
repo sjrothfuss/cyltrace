@@ -21,9 +21,10 @@ If you use Harold in your research, please cite this repository and the papers t
 
 ```bash
 conda create -n cyltrace python=3.12 pip
+conda activate cyltrace
 # Pick the torch CUDA build that matches your driver (driver 550 -> cu126 works)
-/path/to/envs/cyltrace/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
-/path/to/envs/cyltrace/bin/python -m pip install -e ".[dev]"
+python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+python -m pip install -e ".[dev]"
 ```
 
 This installs the `cyltrace` command (`/path/to/envs/cyltrace/bin/cyltrace`).
