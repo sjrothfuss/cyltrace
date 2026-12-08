@@ -17,14 +17,16 @@ If you use Harold in your research, please cite this repository and the papers t
 ## Install
 
 ```bash
-conda create -n cyltrace python=3.12 pip
-conda activate cyltrace
-# Pick the torch CUDA build that matches your driver (driver 550 -> cu126 works)
-python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
-python -m pip install -e ".[dev]"
+conda create -n haroldcyltrace python=3.12 pip
+conda activate haroldcyltrace
+python -m pip install "git+https://github.com/sjrothfuss/cyltrace.git"
 ```
 
-This installs the `cyltrace` command.
+If you can't access GPUs after installing, you may need to install the torch CUDA build that matches your local drivers separately. Driver 550 on cu126 works for me.
+
+```bash
+python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+```
 
 ## Quick start
 
