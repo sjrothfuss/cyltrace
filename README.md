@@ -6,13 +6,19 @@
 
 Harold uses cylinder correlation and tracing to create filamentous objects out of your tomograms or segmentations.
 
+<img width="3225" height="1429" alt="20261208-harold_vs_easymode_p51-ltp_28" src="https://github.com/user-attachments/assets/dc1698e1-c014-402e-ba57-7bd07dff6bf3" />
+
+*Example of Harold connecting fragments in an [easymode](https://mgflast.github.io/easymode/) actin segmentation to make a single 250nm filament.*
+
+🚧 This project is under active development and may not be stable. 🚧
+
 **Status and features:** both steps (`correlate` and `trace`) reproduce Amira on reference tomograms and segmentations and run headless on multiple GPUs.
 Beyond Amira: a slice-wise missing wedge from the actual tilt angles, the missing wedge measured from the tomogram's power spectrum, a restricted orientation search, an exclusion mask option, microtubule/actin species presets and a centerline label volume. 
 See [docs/algorithm_notes.md](docs/algorithm_notes.md) for what is verified and what is still open.
 
 ## Citing
 
-If you use Harold in your research, please cite this repository and the papers the algorithm comes from: Rigort et al. *J Struct Biol.* 2012[^rigort] and Weber et al. *J Struct Biol.* 2012.[^weber]
+If you use Harold in your research, please cite this repository and the papers that produce its algorithm: Rigort et al. *J Struct Biol.* 2012[^rigort] and Weber et al. *J Struct Biol.* 2012.[^weber]
 
 ## Install
 
