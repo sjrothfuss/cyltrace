@@ -23,7 +23,7 @@ cyltrace run actin_segmentation.mrc \
     --contrast bright \
     --wedge none \  # no missing wedge in a segmentation
     --length 500 \  # template used for searching
-    --outer-radius 40 \  
+    --outer-radius 40 \
     --mask-radius 70 \  # surrounds the template with noise to avoid picking all high contrast objects
     --threshold 0.1 \  # skip black regions, will be automatic in a subsequent version
     --min-seed 106 \  # seed and continuation scores are set per tomogram if the defaults don't render ideal results
@@ -34,13 +34,13 @@ cyltrace run actin_segmentation.mrc \
     --min-length 700  # filaments at least this long
 ```
 
-### Use two: Trace directly in a tomogram
+### Use 2: Trace directly in a tomogram
 
 https://github.com/user-attachments/assets/9a9cd456-2007-45e2-b9c0-d890be63198a
 
 *Harold traces the eight microtubules of this axon directly from a raw tomogram binned to 25 Å per voxel.
 A membrane segmentation is passed as `--mask`, which stops Harold from tracing membranes.
-Tracing this 450 × 540 × 100 voxel volume takes 30s on one RTX 2080 Ti.*
+Tracing this 450 × 540 × 100 voxel volume takes 30 s on one RTX 2080 Ti.*
 
 ```bash
 cyltrace run tomo_crop.mrc \
@@ -98,18 +98,18 @@ Both steps reproduce Amira on reference tomograms and segmentations; [docs/algor
 
 ## History
 
-The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin. 
+The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin.
 Later that same year, Weber et al.[^weber] adapted it to trace microtubules and added missing-wedge compensation.
-Subsequently, it was shipped in Amira's XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules. 
+Subsequently, it was shipped in Amira's XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules.
 
-Initially, Harold was built as a pixel-perfect recreation of Amira's outputs. 
-Once that was achieved, we made a few changes to improve speed and missing-wedge modeling such that it now matches Amira to within 1-3 voxels and is likely more accurate.
+Initially, Harold was built as a pixel-perfect recreation of Amira's outputs.
+Once that was achieved, we made a few changes to improve speed and missing-wedge modeling such that it now matches Amira to within 1–3 voxels and is likely more accurate.
 
 ## Support
 
 If you have any [issues](https://github.com/sjrothfuss/cyltrace/issues) or questions, please reach out. I would love nothing more than to hear that you tried Harold.
 
-SJ Rothfuss spencer.j.rothfuss [at] vanderbilt.edu 
+SJ Rothfuss spencer.j.rothfuss [at] vanderbilt.edu
 
 *S.D.G.*
 
