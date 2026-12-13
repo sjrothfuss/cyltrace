@@ -96,7 +96,7 @@ python -m pip install --force-reinstall --no-deps torch --index-url https://down
 
 If you use Harold in your research, please cite this repository and the papers that produced its algorithm: Rigort et al. *J Struct Biol.* 2012[^rigort] and Weber et al. *J Struct Biol.* 2012.[^weber]
 
-## Usage
+## Detailed Usage
 
 ```bash
 cyltrace run tomo.mrc --contrast dark --species microtubule
