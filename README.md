@@ -5,6 +5,7 @@
 # Harold's cyltrace (beta)
 
 Harold uses cylinder correlation and tracing to create filamentous objects out of your tomograms or segmentations.
+It writes the filaments as MRC and STAR files, so you can use them without Amira.
 
 🚧 This project is under active development and may not be stable. 🚧
 
