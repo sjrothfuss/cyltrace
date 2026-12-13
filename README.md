@@ -34,15 +34,13 @@ cyltrace run actin_segmentation.mrc \
     --min-length 700  # filaments at least this long
 ```
 
-### Use two: Trace microtubules directly in a tomogram
+### Use two: Trace directly in a tomogram
 
-<img width="700" alt="A raw tomogram slice of an axon with a membrane mask in cyan and the microtubules Harold traced drawn as purple tubes through it" src="docs/figures/microtubules_p12.jpg" />
+https://github.com/user-attachments/assets/9a9cd456-2007-45e2-b9c0-d890be63198a
 
 *Harold traces the eight microtubules of this axon directly from a raw tomogram binned to 25 Å per voxel.
 A membrane segmentation is passed as `--mask`, which stops Harold from tracing membranes.
 Tracing this 450 × 540 × 100 voxel volume takes 30s on one RTX 2080 Ti.*
-
-[Watch a slice sweep of this trace](docs/figures/microtubules_p12_sweep.mp4) (32 MB).
 
 ```bash
 cyltrace run tomo_crop.mrc \
