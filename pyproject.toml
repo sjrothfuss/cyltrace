@@ -21,6 +21,8 @@ dependencies = [
     "torch>=2.4",
     "mrcfile>=1.5.0",
     "starfile>=0.5.6",
+    "tqdm",
+    "pandas",  # imported directly by io/star.py (also a starfile dependency)
     "mdocfile>=0.2.3",
     "torch-fourier-slice>=0.6.0",
     # torch-fourier-slice 0.6.0 imports torch_ctf without declaring it.

@@ -319,3 +319,21 @@ def test_matches_amira_reference(amira_reference, run):
                         line.quality[flip], qa, rtol=1e-4, atol=1e-3
                     )
     assert exact >= 0.7 * len(ref)
+
+
+def test_progress_reports_every_seed_and_leaves_lines_unchanged():
+    corr = ridge(SHAPE, [(30, 20)])
+    plain = trace_lines(corr, *x_aligned(), params(), voxel_size=1.0)
+    calls = []
+    lines = trace_lines(
+        corr, *x_aligned(), params(), voxel_size=1.0,
+        progress=lambda *a: calls.append(a),
+    )  # fmt: skip
+    total = calls[0][1]
+    assert [c[0] for c in calls] == list(range(1, total + 1))  # every seed, in order
+    assert {c[1] for c in calls} == {total}
+    n_lines = [c[2] for c in calls]
+    assert n_lines == sorted(n_lines) and n_lines[-1] == len(lines) >= 1
+    assert len(lines) == len(plain)
+    for a, b in zip(lines, plain):
+        np.testing.assert_array_equal(a.points, b.points)

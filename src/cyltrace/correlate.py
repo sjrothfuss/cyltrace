@@ -40,6 +40,7 @@ from __future__ import annotations
 import math
 import queue
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -246,6 +247,7 @@ def cylinder_correlation(
     devices: str | torch.device | list[str | torch.device] = "cpu",
     tile_size: int | None = None,
     exclude: np.ndarray | torch.Tensor | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> CorrelationResult:
     """Correlate a volume with a cylinder at all half-sphere orientations.
 
@@ -270,6 +272,11 @@ def cylinder_correlation(
             Tiles that are entirely excluded are not computed; pass
             ``tile_size`` to let large excluded regions be skipped. Excluded
             voxels still contribute intensity to their neighbours' CC.
+        progress: Called as ``progress(done, total)`` after each orientation of
+            each tile has been correlated, from the worker threads one at a
+            time; ``total`` is ``n_tiles * n_orientations``. On CUDA each call
+            waits for the device, so it reports finished work (and costs a
+            little speed). Results do not depend on it.
 
     Returns:
         Maximum correlation and its orientation per voxel.
@@ -351,6 +358,14 @@ def cylinder_correlation(
     best_index = torch.zeros(vol.shape, dtype=torch.int16)
     lock = threading.Lock()
     errors = []
+    total_steps = len(tiles) * len(orientations)
+    steps_done = 0
+
+    def step():
+        nonlocal steps_done
+        with lock:
+            steps_done += 1
+            progress(steps_done, total_steps)
 
     def worker(device):
         try:
@@ -368,7 +383,11 @@ def cylinder_correlation(
                     template, voxel_size, wedge, wedge_extension, device
                 )
                 cc, idx = _correlate_block(
-                    block.to(device), orientations.axes[chunk], templates, var_threshold
+                    block.to(device),
+                    orientations.axes[chunk],
+                    templates,
+                    var_threshold,
+                    step if progress is not None else None,
                 )
                 cc, idx = cc[core].cpu(), torch.as_tensor(chunk)[idx[core].cpu()]
                 with lock:
@@ -488,8 +507,11 @@ def _correlate_block(
     axes: np.ndarray,
     make_template: _TemplateMaker,
     var_threshold: float,
+    on_step: Callable[[], None] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Max CC over ``axes`` for a periodic block; returns (cc, local index)."""
+    """Max CC over ``axes`` for a periodic block; returns (cc, local index).
+
+    ``on_step`` is called after each axis, once the device has finished it."""
     device = block.device
     shape = block.shape
     f_img = torch.fft.rfftn(block)
@@ -529,4 +551,8 @@ def _correlate_block(
         better = cc > best
         best = torch.where(better, cc, best)
         best_index = torch.where(better, i, best_index)
+        if on_step is not None:
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)  # CUDA runs ahead of the loop
+            on_step()
     return best, best_index

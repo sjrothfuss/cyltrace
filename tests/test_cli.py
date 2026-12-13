@@ -20,70 +20,107 @@ def _args(tmp_path, *extra):
         "trace",
         "--correlation", str(tmp_path / "c.am"),
         "--orientation", str(tmp_path / "o.am"),
-        "-o", str(tmp_path / "lines.am"),
+        "-o", str(tmp_path / "lines"),
         "--min-seed", "60", "--min-continuation", "40", "--cone-length", "20",
         *extra,
     ]  # fmt: skip
 
 
-def test_trace_command_writes_spatial_graph(tmp_path, capsys):
-    _write_fields(tmp_path)
-    assert main(_args(tmp_path, "--min-distance", "8")) == 0
-    graph = read_spatial_graph(tmp_path / "lines.am")
-    assert len(graph.edges) == 1
-    assert graph.units == "nm"
-    pts = graph.edge_points(0)
-    np.testing.assert_allclose(pts[:, 1], 40.0)  # y index 20 * 2 nm
-    np.testing.assert_allclose(pts[:, 2], 30.0)
-    assert "Traced 1 lines" in capsys.readouterr().err
-
-
-def test_trace_command_writes_empty_graph_when_no_lines(tmp_path, capsys):
-    _write_fields(tmp_path)
-    args = _args(tmp_path)
+def _no_seed_args(tmp_path, *extra):
+    args = _args(tmp_path, *extra)
     args[args.index("--min-seed") + 1] = "200"  # above the field maximum (100)
-    assert main(args) == 0
-    graph = read_spatial_graph(tmp_path / "lines.am")
-    assert graph.vertices.shape == (0, 3)
-    assert graph.edges.shape == (0, 2)
-    assert graph.points.shape == (0, 3)
-    assert graph.units == "nm"
-    assert set(graph.edge_attributes) == {"CurvedLength"}
-    assert set(graph.point_attributes) == {"ContinuationQuality"}
-    assert "Traced 0 lines" in capsys.readouterr().err
+    return args
 
 
-def test_trace_command_writes_label_volume(tmp_path, capsys):
+def _read_star(path):
+    import starfile
+
+    tables = starfile.read(path)
+    assert set(tables) == {"optics", "particles"}
+    return tables["optics"], tables["particles"]
+
+
+def test_trace_command_writes_star_and_mask(tmp_path, capsys):
     import mrcfile
 
     _write_fields(tmp_path)
-    vol = tmp_path / "labels.mrc"
-    assert main(_args(tmp_path, "--min-distance", "8", "--label-volume", str(vol))) == 0
-    assert str(vol) in capsys.readouterr().err
-    with mrcfile.open(vol) as mrc:
+    assert main(_args(tmp_path, "--min-distance", "8", "--amira")) == 0
+    err = capsys.readouterr().err
+    assert "Traced 1 lines" in err and "lines.CorrelationLines.star" in err
+    optics, pts = _read_star(tmp_path / "lines.CorrelationLines.star")
+    assert optics["rlnImagePixelSize"].tolist() == [20.0]  # 2 nm in Angstrom
+    assert (pts["rlnHelicalTubeID"] == 1).all()
+    assert (pts["rlnOpticsGroup"] == 1).all()
+    np.testing.assert_allclose(pts["rlnCoordinateY"], 20.0)  # voxels
+    np.testing.assert_allclose(pts["rlnCoordinateZ"], 15.0)
+    track = pts["rlnHelicalTrackLengthAngst"].to_numpy()
+    assert track[0] == 0 and (np.diff(track) > 0).all()
+    # The star file and the .am graph hold the same line.
+    graph = read_spatial_graph(tmp_path / "lines.CorrelationLines.am")
+    assert len(graph.edges) == 1 and graph.units == "nm"
+    gpts = graph.edge_points(0)
+    xyz = pts[["rlnCoordinateX", "rlnCoordinateY", "rlnCoordinateZ"]].to_numpy()
+    np.testing.assert_allclose(gpts, [100, 0, 0] + 2.0 * xyz)
+    assert track[-1] == pytest.approx(10 * graph.edge_attributes["CurvedLength"][0])
+    np.testing.assert_allclose(
+        pts["cylContinuationQuality"], graph.point_attributes["ContinuationQuality"]
+    )
+    # The mask: label 1 on the line's voxels, on the field's grid, in Angstrom.
+    with mrcfile.open(tmp_path / "lines.CorrelationLines.mrc") as mrc:
         labels = mrc.data.copy()
-        voxel = mrc.voxel_size
-        origin = mrc.header.origin
+        voxel, origin = mrc.voxel_size, mrc.header.origin
     assert labels.dtype == np.uint16 and labels.shape == (30, 40, 80)
-    assert float(voxel.x) == pytest.approx(20.0)  # 2 nm in Angstrom
+    assert float(voxel.x) == pytest.approx(20.0)
     assert float(origin.x) == pytest.approx(1000.0)  # 100 nm, centre of voxel 0
     assert set(np.unique(labels)) == {0, 1}
-    # Label 1 = edge 0 of the graph: its points' voxels are labelled.
-    pts = read_spatial_graph(tmp_path / "lines.am").edge_points(0)
-    idx = np.rint((pts - [100, 0, 0]) / 2.0).astype(int)
+    idx = np.rint(xyz).astype(int)
     assert np.all(labels[idx[:, 2], idx[:, 1], idx[:, 0]] == 1)
     assert np.count_nonzero(labels) == np.ptp(idx[:, 0]) + 1  # one voxel per x
 
 
-def test_trace_command_label_volume_without_lines(tmp_path):
+def test_trace_command_writes_no_amira_by_default(tmp_path):
+    _write_fields(tmp_path)
+    assert main(_args(tmp_path, "--min-distance", "8")) == 0
+    assert sorted(p.name for p in tmp_path.glob("lines*")) == [
+        "lines.CorrelationLines.mrc",
+        "lines.CorrelationLines.star",
+    ]
+
+
+def test_trace_command_empty_outputs_and_warning_when_no_lines(tmp_path, capsys):
     import mrcfile
 
     _write_fields(tmp_path)
-    args = _args(tmp_path, "--label-volume", str(tmp_path / "labels.mrc"))
-    args[args.index("--min-seed") + 1] = "200"
-    assert main(args) == 0
-    with mrcfile.open(tmp_path / "labels.mrc") as mrc:
-        assert not mrc.data.any()
+    assert main(_no_seed_args(tmp_path, "--amira")) == 0
+    err = capsys.readouterr().err
+    assert "Traced 0 lines" in err
+    assert "warning: no lines were traced" in err
+    assert "--min-seed (200; correlation maximum 100)" in err
+    optics, pts = _read_star(tmp_path / "lines.CorrelationLines.star")
+    assert optics["rlnImagePixelSize"].tolist() == [20.0]
+    assert len(pts) == 0 and "rlnHelicalTubeID" in pts.columns
+    with mrcfile.open(tmp_path / "lines.CorrelationLines.mrc") as mrc:
+        assert mrc.data.shape == (30, 40, 80) and not mrc.data.any()
+    graph = read_spatial_graph(tmp_path / "lines.CorrelationLines.am")
+    assert graph.edges.shape == (0, 2) and graph.units == "nm"
+    assert set(graph.edge_attributes) == {"CurvedLength"}
+    assert set(graph.point_attributes) == {"ContinuationQuality"}
+
+
+def test_trace_command_too_many_filaments_keeps_star_and_graph(tmp_path, monkeypatch):
+    import cyltrace.cli
+
+    def overflow(lines, shape):
+        raise ValueError("too many filaments for uint16 labels: 70000 > 65535")
+
+    monkeypatch.setattr(cyltrace.cli, "lines_to_label_volume", overflow)
+    _write_fields(tmp_path)
+    with pytest.raises(SystemExit, match="too many filaments") as err:
+        main(_args(tmp_path, "--min-distance", "8", "--amira"))
+    assert "lines.CorrelationLines.star" in str(err.value)
+    assert (tmp_path / "lines.CorrelationLines.star").exists()
+    assert (tmp_path / "lines.CorrelationLines.am").exists()
+    assert not (tmp_path / "lines.CorrelationLines.mrc").exists()
 
 
 def test_trace_command_rejects_float_orientation(tmp_path):
@@ -120,27 +157,50 @@ def _correlate_args(tmp_path, src, *extra, wedge="none"):
 def test_correlate_then_trace(tmp_path, capsys):
     _tube_mrc(tmp_path / "tomo.mrc")
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc")) == 0
-    from cyltrace.io.amira import read_lattice
+    from cyltrace.io.mrc import read_mrc_lattice
 
-    cc = read_lattice(tmp_path / "out.CorrelationField.am")
-    codes = read_lattice(tmp_path / "out.OrientationField.am")
-    assert cc.data.dtype == np.uint8 and codes.data.dtype == np.uint16
+    # By default: MRC fields only, no Amira files.
+    assert not list(tmp_path.glob("*.am"))
+    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc")
+    codes = read_mrc_lattice(tmp_path / "out.OrientationField.mrc")
+    # MRC has no unsigned byte: the byte-scale CC (0-255) is stored as uint16.
+    assert cc.data.dtype == np.uint16 and cc.data.max() <= 255
+    assert codes.data.dtype == np.uint16
     np.testing.assert_allclose(cc.voxel_size, 10.0)
     assert cc.data[16, 20, 24] > 0.5 * 255
     assert main(
         [
             "trace",
-            "--correlation", str(tmp_path / "out.CorrelationField.am"),
-            "--orientation", str(tmp_path / "out.OrientationField.am"),
-            "-o", str(tmp_path / "lines.am"),
+            "--correlation", str(tmp_path / "out.CorrelationField.mrc"),
+            "--orientation", str(tmp_path / "out.OrientationField.mrc"),
             "--min-seed", "150", "--min-continuation", "100",
             "--cone-length", "80", "--min-distance", "60",
         ]
     ) == 0  # fmt: skip
-    graph = read_spatial_graph(tmp_path / "lines.am")
-    assert len(graph.edges) == 1
-    pts = graph.edge_points(0)
-    assert np.ptp(pts[:, 0]) > 200  # runs along x, in Angstrom
+    # Default prefix: the correlation path without .CorrelationField.mrc.
+    _, pts = _read_star(tmp_path / "out.CorrelationLines.star")
+    assert pts["rlnHelicalTubeID"].nunique() == 1
+    assert np.ptp(pts["rlnCoordinateX"]) > 20  # runs along x, in voxels
+    assert (tmp_path / "out.CorrelationLines.mrc").exists()
+    assert not list(tmp_path.glob("*.am"))
+
+
+def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
+    from cyltrace.io.amira import read_lattice
+    from cyltrace.io.mrc import read_mrc_lattice
+
+    _tube_mrc(tmp_path / "tomo.mrc")
+    assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--amira")) == 0
+    assert "out.CorrelationField.am" in capsys.readouterr().err
+    for name, dtype in (
+        ("CorrelationField", np.uint8),
+        ("OrientationField", np.uint16),
+    ):
+        am = read_lattice(tmp_path / f"out.{name}.am")
+        mrc = read_mrc_lattice(tmp_path / f"out.{name}.mrc")
+        assert am.data.dtype == dtype
+        np.testing.assert_array_equal(am.data, mrc.data)
+        np.testing.assert_allclose(am.voxel_size, mrc.voxel_size)
 
 
 def test_correlate_wedge_and_float_output(tmp_path):
@@ -152,9 +212,9 @@ def test_correlate_wedge_and_float_output(tmp_path):
         str(tlt), "--float",
     )  # fmt: skip
     assert main(args) == 0
-    from cyltrace.io.amira import read_lattice
+    from cyltrace.io.mrc import read_mrc_lattice
 
-    cc = read_lattice(tmp_path / "out.CorrelationField.am").data
+    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc").data
     assert cc.dtype == np.float32 and cc.max() <= 1.0
 
 
@@ -185,9 +245,9 @@ def test_correlate_mask_zeroes_masked_region(tmp_path, capsys):
     )  # fmt: skip
     assert main(args) == 0
     assert "37.5% of voxels excluded" in capsys.readouterr().err
-    from cyltrace.io.amira import read_lattice
+    from cyltrace.io.mrc import read_mrc_lattice
 
-    cc = read_lattice(tmp_path / "out.CorrelationField.am").data
+    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc").data
     assert np.all(cc[:, :, 30:] == 0)
     assert cc[16, 20, 20] > 0.5
 
@@ -206,9 +266,9 @@ def test_correlate_mask_errors(tmp_path):
     with pytest.raises(SystemExit, match="mrc-bytes"):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                              str(tmp_path / "bytes.mrc")))  # fmt: skip
-    from cyltrace.io.amira import read_lattice
+    from cyltrace.io.mrc import read_mrc_lattice as read_lattice
 
-    cc_path = tmp_path / "out.CorrelationField.am"
+    cc_path = tmp_path / "out.CorrelationField.mrc"
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                                 str(tmp_path / "bytes.mrc"), "--mrc-bytes",
                                 "unsigned")) == 0  # fmt: skip
@@ -320,15 +380,16 @@ def test_trace_defaults_output_and_thresholds(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "--min-seed not given; using 80% of the correlation maximum (100)" in err
     assert "--min-continuation not given; using 70%" in err
-    graph = read_spatial_graph(tmp_path / "c.CorrelationLines.am")  # default -o
-    assert len(graph.edges) == 1
+    _, pts = _read_star(tmp_path / "c.CorrelationLines.star")  # default prefix
+    assert pts["rlnHelicalTubeID"].nunique() == 1
+    assert (tmp_path / "c.CorrelationLines.mrc").exists()
 
 
 def test_trace_species_preset_and_override(tmp_path, capsys):
     _write_fields(tmp_path)  # units nm, voxel 2 nm
     base = [
         "trace", "--correlation", str(tmp_path / "c.am"),
-        "--orientation", str(tmp_path / "o.am"), "-o", str(tmp_path / "l.am"),
+        "--orientation", str(tmp_path / "o.am"), "-o", str(tmp_path / "l"),
     ]  # fmt: skip
     with pytest.raises(SystemExit, match="--cone-length required"):
         main(base)
@@ -337,7 +398,8 @@ def test_trace_species_preset_and_override(tmp_path, capsys):
     # Preset values in nm (the input's units); the explicit option is not listed.
     assert "actin preset (nm): cone length 100, cone angle 37, min step 0.1" in err
     assert "min distance" not in err.split("actin preset")[1].splitlines()[0]
-    assert len(read_spatial_graph(tmp_path / "l.am").edges) == 1
+    _, pts = _read_star(tmp_path / "l.CorrelationLines.star")
+    assert pts["rlnHelicalTubeID"].nunique() == 1
 
 
 def test_correlate_wedge_default(tmp_path, capsys):
@@ -370,7 +432,7 @@ def test_run_microtubule_preset_with_defaults(tmp_path, capsys):
     args = [
         "run", str(tmp_path / "tomo.mrc"), "--species", "microtubule",
         "--wedge", "none", "--angular-sampling", "15", "--device", "-1",
-        "--label-volume", str(tmp_path / "tomo.labels.mrc"),
+        "--amira",
         "--min-length", "1000",  # the preset's 3600 A exceeds the 2880 A tube
     ]  # fmt: skip
     assert main(args) == 0
@@ -385,7 +447,84 @@ def test_run_microtubule_preset_with_defaults(tmp_path, capsys):
     )
     assert trace_preset in err
     assert "--min-seed not given" in err
-    for suffix in ("CorrelationField.am", "OrientationField.am", "labels.mrc"):
-        assert (tmp_path / f"tomo.{suffix}").exists()  # default prefix
+    for ext in ("mrc", "am"):  # --amira adds the .am versions of the fields
+        for name in ("CorrelationField", "OrientationField"):
+            assert (tmp_path / f"tomo.{name}.{ext}").exists()  # default prefix
+    for ext in ("mrc", "star", "am"):
+        assert (tmp_path / f"tomo.CorrelationLines.{ext}").exists()
     graph = read_spatial_graph(tmp_path / "tomo.CorrelationLines.am")
     assert len(graph.edges) >= 1
+    _, pts = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    assert pts["rlnHelicalTubeID"].nunique() == len(graph.edges)
+
+
+def test_run_on_nm_am_input_keeps_explicit_lengths_in_nm(tmp_path):
+    # run traces in the input's units, not the Angstrom of the MRC it writes.
+    vol = _tube_mrc(tmp_path / "ref.mrc")
+    bbox = (0, 47.0, 0, 39.0, 0, 31.0)  # 1 nm voxels
+    write_lattice(tmp_path / "tomo.am", AmiraLattice(vol, bbox, "nm"))
+    args = [
+        "run", str(tmp_path / "tomo.am"), "--wedge", "none", "--device", "-1",
+        "--length", "16", "--outer-radius", "4", "--inner-radius", "2",
+        "--mask-radius", "6", "--angular-sampling", "15",
+        "--cone-length", "8", "--min-distance", "6",
+    ]  # fmt: skip
+    assert main(args) == 0
+    optics, pts = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    assert optics["rlnImagePixelSize"].tolist() == [10.0]  # 1 nm in Angstrom
+    assert len(pts) > 0
+    assert np.ptp(pts["rlnCoordinateX"]) > 20  # a long line along x, in voxels
+
+
+class _Stream:
+    def __init__(self, tty):
+        self.tty, self.text = tty, ""
+
+    def isatty(self):
+        return self.tty
+
+    def write(self, text):
+        self.text += text
+
+    def flush(self):
+        pass
+
+
+def test_trace_reporter_prints_every_second_for_ten_seconds_then_every_ten():
+    from cyltrace.cli import _trace_reporter
+
+    now = [100.0]
+    stream = _Stream(tty=False)
+    report, finish = _trace_reporter(stream, clock=lambda: now[0])
+    shown = []
+    for t in (0.4, 1.0, 1.5, 2.1, 9.9, 10.5, 15.0, 20.4, 20.6, 30.5, 31.0):
+        now[0] = 100.0 + t
+        before = len(stream.text)
+        report(7, 1000, 3)
+        if len(stream.text) > before:
+            shown.append(t)
+    finish()
+    # 1 s apart while under 10 s in; afterwards 10 s apart (10.5 is too soon
+    # after the message at 9.9, 20.6 too soon after 20.4).
+    assert shown == [1.0, 2.1, 9.9, 20.4, 30.5]
+    assert stream.text.splitlines()[0] == (
+        "Traced 3 lines so far (7 of 1,000 seed voxels checked, 1 s)"
+    )
+    assert "\r" not in stream.text  # plain lines when not a terminal
+
+
+def test_trace_reporter_rewrites_in_place_on_a_terminal_and_clears():
+    from cyltrace.cli import _trace_reporter
+
+    now = [0.0]
+    stream = _Stream(tty=True)
+    report, finish = _trace_reporter(stream, clock=lambda: now[0])
+    now[0] = 2.0
+    report(5, 10, 1)
+    assert stream.text.startswith("\r\x1b[K") and "\n" not in stream.text
+    finish()
+    assert stream.text.endswith("\r\x1b[K")
+    quiet = _Stream(tty=True)
+    _, finish = _trace_reporter(quiet, clock=lambda: 0.0)
+    finish()
+    assert quiet.text == ""  # nothing shown, nothing to clear
