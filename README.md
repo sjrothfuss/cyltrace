@@ -41,7 +41,7 @@ cyltrace run actin_segmentation.mrc \
 A membrane segmentation (cyan) is given as an exclusion mask, which stops Harold from tracing between closely apposed membranes.
 This 448 × 543 × 108 voxel volume (25 Å per voxel) takes 32 s on one RTX 2080 Ti, or under 20 s on four.*
 
-[Watch a slice sweep of this trace](docs/figures/microtubules_p12_sweep.mp4) (6 MB).
+[Watch a slice sweep of this trace](docs/figures/microtubules_p12_sweep.mp4) (32 MB).
 
 ```bash
 cyltrace run tomo_crop.mrc \
