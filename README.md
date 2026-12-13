@@ -21,18 +21,33 @@ Harold traces the segmentation and bridges the gaps, returning a single 250 nm f
 ```bash
 cyltrace run actin_segmentation.mrc \
     --contrast bright \
-    --wedge none \  # no missing wedge in a segmentation
-    --length 500 \  # template used for searching
+    --wedge none \
+    --length 500 \
     --outer-radius 40 \
-    --mask-radius 70 \  # surrounds the template with noise to avoid picking all high contrast objects
-    --threshold 0.1 \  # skip black regions, will be automatic in a subsequent version
-    --min-seed 106 \  # seed and continuation scores are set per tomogram if the defaults don't render ideal results
+    --mask-radius 70 \
+    --threshold 0.1 \
+    --min-seed 106 \
     --min-continuation 90 \
     --cone-length 600 \
     --direction-coefficient 0.2 \
-    --min-distance 80 \  # no filaments within this distance of another
-    --min-length 700  # filaments at least this long
+    --min-distance 80 \
+    --min-length 700
 ```
+
+<details>
+<summary>What the options do</summary>
+
+| Option | Why |
+| --- | --- |
+| `--wedge none` | no missing wedge in a segmentation |
+| `--length 500`, `--outer-radius 40` | template used for searching |
+| `--mask-radius 70` | the template is scored against a background shell out to this radius, which avoids picking all high-contrast objects |
+| `--threshold 0.1` | skip black regions, will be automatic in a subsequent version |
+| `--min-seed 106`, `--min-continuation 90` | seed and continuation scores are set per tomogram if the defaults don't render ideal results |
+| `--min-distance 80` | no filaments within this distance of another |
+| `--min-length 700` | filaments at least this long |
+
+</details>
 
 ### Use 2: Trace directly in a tomogram
 
@@ -45,12 +60,23 @@ Tracing this 450 × 540 × 100 voxel volume takes 30 s on one RTX 2080 Ti.*
 ```bash
 cyltrace run tomo_crop.mrc \
     --contrast dark \
-    --species microtubule \  # supplies MT dimensions automatically
+    --species microtubule \
     --min-seed 70 \
     --min-continuation 55 \
-    --estimate-from tomo.rec \  # if you crop your tomo, supplying the full tomo for missing wedge estimation can help
-    --mask membrane_mask.mrc  # any regions you want excluded from tracing
+    --estimate-from tomo.rec \
+    --mask membrane_mask.mrc
 ```
+
+<details>
+<summary>What the options do</summary>
+
+| Option | Why |
+| --- | --- |
+| `--species microtubule` | supplies MT dimensions automatically |
+| `--estimate-from tomo.rec` | if you crop your tomo, supplying the full tomo for missing wedge estimation can help |
+| `--mask membrane_mask.mrc` | any regions you want excluded from tracing |
+
+</details>
 
 ## Install
 
@@ -113,5 +139,5 @@ SJ Rothfuss spencer.j.rothfuss [at] vanderbilt.edu
 
 *S.D.G.*
 
-[^rigort]: Rigort et al. (2012), *J. Struct. Biol.* 177:135–144. https://www.sciencedirect.com/science/article/pii/S1047847711002516
-[^weber]: Weber et al. (2012), *J. Struct. Biol.* 178:129–138. https://www.sciencedirect.com/science/article/pii/S1047847711003509
+[^rigort]: Rigort et al. (2012), *J Struct Biol.* 177:135–144. https://www.sciencedirect.com/science/article/pii/S1047847711002516
+[^weber]: Weber et al. (2012), *J Struct Biol.* 178:129–138. https://www.sciencedirect.com/science/article/pii/S1047847711003509
