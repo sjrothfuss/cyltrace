@@ -1,0 +1,159 @@
+# Using Harold
+
+Full reference for the `cyltrace` commands and the Python API. For the short
+version, see the [README](../README.md).
+
+## `cyltrace run`
+
+```bash
+cyltrace run tomo.mrc --contrast dark --species microtubule
+```
+
+correlates the tomogram, then traces the result, writing
+`tomo.CorrelationField.mrc`, `tomo.OrientationField.mrc`,
+`tomo.CorrelationLines.mrc` and `tomo.CorrelationLines.star` next to the
+input. `run` accepts every `correlate` and `trace` option below;
+`cyltrace <command> --help` lists them all.
+
+Defaults shared by the commands:
+
+- `--species actin|microtubule` fills in the template and tracing parameters
+  below (nm, converted to the input's units, which must then be known: Å for
+  MRC). Options given explicitly override the preset. Without `--species`,
+  `--length`, `--outer-radius`, `--mask-radius` (correlate) and
+  `--cone-length` (trace) are required.
+
+  | Preset (nm) | length | outer r | inner r | mask r | cone | angle | min step | min distance | min length |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `actin` | 42 | 4 | 0 | 8 | 100 | 37° | 0.1 | 10 | 70 |
+  | `microtubule` | 150 | 14 | 8.6 | 19 | 150 | 20° | 0.1 | 25 | 360 |
+
+- `--device`: comma-separated GPU indices (`0,1`) or `-1` for the CPU;
+  default all GPUs, or the CPU if there are none. `trace` and `wedge` use the
+  first.
+- `--wedge`: `estimate` unless `--tilt-angles` (→ `slices`) or `--tilt-range`
+  (→ `solid`) is given. Use `--wedge none` for inputs without a missing wedge,
+  e.g. segmentations.
+- `--min-seed` / `--min-continuation`: 80 % / 70 % of the correlation field's
+  maximum, with a note that this may not suit your data.
+- Outputs: every command writes `<prefix>.*`. `-o PREFIX` defaults to the
+  input's path without its extension (`correlate`, `run`) or the correlation
+  file's path without `.CorrelationField.<ext>` (`trace`).
+- `--amira` also writes each output as an Amira `.am` file (the fields as
+  AmiraMesh lattices, the lines as a spatial graph), e.g. to compare with
+  Amira.
+
+## Missing wedge: `cyltrace wedge`
+
+```bash
+cyltrace wedge tomo_bin2.rec --mrc-bytes signed -o tomo_est.tlt
+```
+
+measures the tilt axis, its elevation (IMOD `XAXISTILT`), the tilt range and,
+when the tilt planes are resolved, every tilt angle (to ~0.05° on IMOD
+reconstructions); writes them as a `.tlt` and prints the matching `correlate`
+options. Single-axis tilt series (x or y) are assumed. Run it on the full,
+unfiltered reconstruction (denoising removes what it measures); `correlate`
+does the same by default, optionally on another tomogram
+(`--estimate-from RAW.rec`).
+
+## Step 1: `cyltrace correlate`
+
+```bash
+cyltrace correlate tomo.rec --mrc-bytes signed \
+    --length 1500 --outer-radius 140 --inner-radius 86 --mask-radius 190 \
+    --contrast dark --tilt-angles tomo_fid.tlt --tilt-axis y
+```
+
+writes `tomo.CorrelationField.mrc` (byte scale, 255 × CC, stored as 16-bit
+because MRC has no unsigned byte; `--float` for CC in [-1, 1]) and
+`tomo.OrientationField.mrc` (Amira orientation codes, 16-bit). Lengths are
+in the input's voxel-size unit (Å for MRC). Main options:
+
+- `--contrast bright|dark` (default bright on dark; raw tomograms are
+  usually dark); `--inner-radius` 0 gives a solid cylinder.
+- `--wedge none|solid|slices|estimate`: no correction; Amira's solid wedge
+  (`--tilt-range MIN MAX` or `--tilt-angles`); one Fourier plane per tilt
+  (`--tilt-angles`: IMOD `.tlt` preferred, as it includes the alignment angle
+  offset and omits excluded views; SerialEM `.mdoc`; or `cyltrace wedge`
+  output); or measured from the tomogram (`--estimate-from RAW.rec` for
+  denoised or cropped inputs; cannot be combined with the tilt options).
+  `--tilt-axis y|x|xy` (default y; `xy` = dual-axis), `--axis-elevation DEG`.
+- `--angular-sampling DEG` (default 5) and `--min-angle-to-z DEG` (skip axes
+  near z: faster, and such filaments are mostly lost in the missing wedge).
+- `--mask MASK.mrc`: binary exclusion mask (e.g. 0/1), same shape as the
+  input; CC is 0 where it is set (above the middle of its value range).
+  Binarize label maps first. Fully masked regions are skipped; other voxels
+  get the same CC as without a mask.
+- `--threshold`: CC = 0 where the local standard deviation is below it
+  (default 1e-5).
+- `--mrc-bytes signed|unsigned`: required for byte (mode 0) MRCs and byte
+  masks other than 0/1.
+- Large volumes are tiled to fit GPU memory (`--tile-size` to override);
+  results do not depend on tiling.
+
+## Step 2: `cyltrace trace`
+
+Input: fields from `cyltrace correlate` (`.mrc`, or `.am` from `--amira`), or
+Amira's Cylinder Correlation output saved as uncompressed AmiraMesh.
+
+```bash
+cyltrace trace \
+    --correlation tomo.CorrelationField.mrc \
+    --orientation tomo.OrientationField.mrc \
+    --species microtubule --min-seed 180 --min-continuation 140
+```
+
+writes the lines as `tomo.CorrelationLines.star` and
+`tomo.CorrelationLines.mrc` (below). The
+options follow Amira's *Trace Correlation Lines* ports: `--min-seed`,
+`--min-continuation` (on the field's scale: 255 × CC unless `--float`),
+`--cone-length`, `--cone-angle` (full angle, default 37°), `--min-step`
+(a fraction of the cone length, default 0.1; Amira's port is a percentage),
+`--direction-coefficient` (default 0.3), `--min-distance` and `--min-length`.
+Lengths are in the fields' units (Å from `cyltrace correlate` on an MRC; often
+nm for Amira exports). Without `--species`, `--min-distance` defaults to 0,
+which re-traces each filament from many seeds: set it.
+
+`<prefix>.CorrelationLines.star` is a RELION-style STAR file with one row per
+line point, each line's points in order: `rlnHelicalTubeID` (the line's
+number, from 1 in the order traced), `rlnCoordinateX/Y/Z` (voxels of the
+correlation field, from 0), `rlnHelicalTrackLengthAngst` (distance along the
+line from its first point, Å) and `cylContinuationQuality`. The optics block
+holds the voxel size (`rlnImagePixelSize`, Å).
+
+`<prefix>.CorrelationLines.mrc` holds the same centerlines as an
+instance-label volume, like Amira's *Convert Geometry to Label*: uint16, on
+the correlation field's grid (voxel size and origin in Å), one-voxel
+26-connected lines, label n = line n of the STAR file (edge n − 1 of the
+`--amira` spatial graph), 0 = background. Where lines cross, the line traced
+first keeps the voxel. With more than 65 535 lines the STAR file is still
+written, but the mask is not, and the command ends with an error.
+
+## Python
+
+```python
+from cyltrace.correlate import CylinderTemplate, cylinder_correlation
+from cyltrace.trace import TraceParameters, lines_to_label_volume, trace_lines
+
+# volume: (z, y, x) array; lengths in the unit of voxel_size (here Å)
+template = CylinderTemplate(length=1500, outer_radius=140, inner_radius=86,
+                            mask_radius=190, contrast="dark")
+result = cylinder_correlation(volume, template, voxel_size=13.2,
+                              devices=["cuda:0", "cuda:1"])
+params = TraceParameters(min_seed_correlation=0.7,  # CC in [-1, 1]
+                         min_continuation_quality=0.55,
+                         search_cone_length=1500, search_cone_angle=20,
+                         min_distance=250, min_length=3600)
+lines = trace_lines(result.correlation, result.orientation_index,
+                    result.orientations.axes, params, voxel_size=13.2,
+                    device="cuda:0")
+labels = lines_to_label_volume(lines, result.correlation.shape)
+```
+
+`cyltrace.io.star.write_lines_star` and `cyltrace.io.mrc.write_mrc_lattice`
+write the files the commands produce.
+
+To trace Amira's fields instead, read them with
+`cyltrace.io.amira.read_lattice` and pass `orientation_code_table()` as the
+directions.
