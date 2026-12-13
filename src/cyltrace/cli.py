@@ -22,6 +22,8 @@ from cyltrace.io.amira import (
     write_lattice,
     write_spatial_graph,
 )
+from cyltrace.io.mrc import ANGSTROM_PER_UNIT, read_mrc_lattice, write_mrc_lattice
+from cyltrace.io.star import write_lines_star
 from cyltrace.presets import SPECIES_PRESETS
 from cyltrace.trace import (
     TraceParameters,
@@ -30,6 +32,9 @@ from cyltrace.trace import (
     trace_lines,
 )
 from cyltrace.wedge import MissingWedge, read_tilt_angles
+
+
+HAROLD_PURPLE = "#6B3FA0"  # PURPLE in docs/logo/make_logo.py
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,8 +54,9 @@ def _add_correlate_parser(sub) -> None:
         help="Cylinder correlation of a tomogram (Amira Cylinder Correlation).",
         description=(
             "Correlate a tomogram with a solid or hollow cylinder at all "
-            "half-sphere orientations and write Amira-compatible "
-            "<prefix>.CorrelationField.am and <prefix>.OrientationField.am. "
+            "half-sphere orientations and write <prefix>.CorrelationField.mrc "
+            "and <prefix>.OrientationField.mrc (Amira's orientation codes; "
+            "with --amira also the Amira-compatible .am versions). "
             "Lengths are in the unit of the input's voxel size (file units for "
             ".am, Angstrom for .mrc); --species presets are converted to it."
         ),
@@ -59,15 +65,16 @@ def _add_correlate_parser(sub) -> None:
     _add_prefix_arg(p)
     _add_species_arg(p)
     _add_correlate_args(p)
+    _add_amira_arg(p, "the correlation and orientation fields")
     _add_device_arg(p)
     p.set_defaults(func=_run_correlate)
 
 
-def _add_prefix_arg(p) -> None:
+def _add_prefix_arg(p, default: str = "the input's path without its extension") -> None:
     p.add_argument(
         "-o",
         "--output-prefix",
-        help="Output prefix (default: the input's path without its extension)",
+        help=f"Output prefix (default: {default})",
     )
 
 
@@ -77,6 +84,14 @@ def _add_species_arg(p) -> None:
         choices=sorted(SPECIES_PRESETS),
         help="Use this species' preset template and tracing parameters (see "
         "cyltrace.presets); any of them given explicitly overrides the preset",
+    )
+
+
+def _add_amira_arg(p, what: str) -> None:
+    p.add_argument(
+        "--amira",
+        action="store_true",
+        help=f"Also write {what} as Amira .am files",
     )
 
 
@@ -301,29 +316,10 @@ def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
     """Read a tomogram as an AmiraLattice (MRC voxel size in Angstrom)."""
     if Path(path).suffix.lower() == ".am":
         return read_lattice(path)
-    import mrcfile
-
-    with mrcfile.open(path, permissive=True) as mrc:
-        data = np.asarray(mrc.data)
-        voxel = np.array([mrc.voxel_size.x, mrc.voxel_size.y, mrc.voxel_size.z])
-        origin = np.array(
-            [mrc.header.origin.x, mrc.header.origin.y, mrc.header.origin.z]
-        )
-    if data.ndim != 3:
-        raise SystemExit(f"error: {path} is not a 3-D volume")
-    if data.dtype.itemsize == 1:
-        if mrc_bytes is None:
-            raise SystemExit(
-                "error: byte MRC; pass --mrc-bytes signed or --mrc-bytes unsigned"
-            )
-        data = data.view(np.uint8 if mrc_bytes == "unsigned" else np.int8)
-    if np.any(voxel <= 0):
-        raise SystemExit(f"error: {path} has no voxel size in its header")
-    nz, ny, nx = data.shape
-    bbox = []
-    for o, v, n in zip(origin, voxel, (nx, ny, nz)):
-        bbox += [float(o), float(o + v * (n - 1))]
-    return AmiraLattice(data, tuple(bbox), "Angstrom")
+    try:
+        return read_mrc_lattice(path, mrc_bytes)
+    except ValueError as err:
+        raise SystemExit(f"error: {err}") from None
 
 
 def _read_exclusion_mask(path: str, shape, mrc_bytes: str | None) -> np.ndarray:
@@ -426,8 +422,19 @@ def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
 
 
 def _run_correlate(args) -> int:
-    """``cyltrace correlate``. Fills ``args.output_prefix`` and unset template
-    options (``--species`` preset or defaults) in place; ``run`` relies on it."""
+    """``cyltrace correlate``."""
+    _correlate(args)
+    return 0
+
+
+def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
+    """Correlate and write the fields. Fills ``args.output_prefix`` and unset
+    template options (``--species`` preset or defaults) in place.
+
+    Returns:
+        The correlation and orientation-code lattices, in the input's units
+        (``run`` traces them directly).
+    """
     image = _read_volume(args.input, args.mrc_bytes)
     voxel = image.voxel_size
     if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
@@ -466,18 +473,38 @@ def _run_correlate(args) -> int:
         file=sys.stderr,
     )  # fmt: skip
     start = time.time()
-    result = cylinder_correlation(
-        image.data,
-        template,
-        float(voxel[0]),
-        angular_sampling=args.angular_sampling,
-        min_angle_to_z=args.min_angle_to_z,
-        std_threshold=args.threshold,
-        wedge=wedge,
-        devices=devices,
-        tile_size=args.tile_size,
-        exclude=exclude,
+    from tqdm import tqdm
+
+    # disable=None: no bar unless stderr is a terminal (keeps logs clean).
+    # A step is one orientation of one tile.
+    bar = tqdm(
+        desc="Correlating",
+        unit="step",
+        colour=HAROLD_PURPLE,
+        disable=None,
+        file=sys.stderr,
     )
+
+    def report(done: int, total: int) -> None:
+        bar.total = total
+        bar.update(done - bar.n)
+
+    try:
+        result = cylinder_correlation(
+            image.data,
+            template,
+            float(voxel[0]),
+            angular_sampling=args.angular_sampling,
+            min_angle_to_z=args.min_angle_to_z,
+            std_threshold=args.threshold,
+            wedge=wedge,
+            devices=devices,
+            tile_size=args.tile_size,
+            exclude=exclude,
+            progress=report,
+        )
+    finally:
+        bar.close()
     codes = result.orientation_codes()
     if len(set(result.orientations.codes.tolist())) != len(result.orientations):
         raise SystemExit(
@@ -485,58 +512,51 @@ def _run_correlate(args) -> int:
         )
     cc = result.correlation if args.float else result.correlation_bytes()
     prefix = args.output_prefix
-    write_lattice(
-        f"{prefix}.CorrelationField.am",
-        AmiraLattice(cc, image.bounding_box, image.units),
-    )
-    write_lattice(
-        f"{prefix}.OrientationField.am",
-        AmiraLattice(codes, image.bounding_box, image.units),
-    )
+    cc_lattice = AmiraLattice(cc, image.bounding_box, image.units)
+    codes_lattice = AmiraLattice(codes, image.bounding_box, image.units)
+    written = [f"{prefix}.CorrelationField.mrc", f"{prefix}.OrientationField.mrc"]
+    write_mrc_lattice(written[0], cc_lattice)
+    write_mrc_lattice(written[1], codes_lattice)
+    if args.amira:
+        written += [f"{prefix}.CorrelationField.am", f"{prefix}.OrientationField.am"]
+        write_lattice(written[2], cc_lattice)
+        write_lattice(written[3], codes_lattice)
     print(
         f"{len(result.orientations)} orientations on {devices} in "
         f"{time.time() - start:.1f} s; max CC {result.correlation.max():.3f} -> "
-        f"{prefix}.CorrelationField.am, {prefix}.OrientationField.am",
+        + ", ".join(written),
         file=sys.stderr,
     )
-    return 0
+    return cc_lattice, codes_lattice
 
 
 def _add_trace_parser(sub) -> None:
     p = sub.add_parser(
         "trace",
-        help="Trace lines from correlation + orientation fields (.am).",
+        help="Trace lines from correlation + orientation fields (.mrc or .am).",
         description=(
             "Trace centerlines from the output of 'cyltrace correlate' or "
             "Amira's Cylinder Correlation (byte or float correlation field, "
-            "ushort orientation codes, AmiraMesh) and "
-            "write an Amira spatial graph. Lengths are in the unit of the "
-            "input files' coordinates; --species presets are converted to it."
+            "ushort orientation codes; MRC or AmiraMesh) and write "
+            "<prefix>.CorrelationLines.mrc (one-voxel instance mask, label n = "
+            "n-th traced line) and <prefix>.CorrelationLines.star (the line "
+            "points; rlnHelicalTubeID = mask label, coordinates in voxels). "
+            "Lengths are in the unit of the input files' coordinates; "
+            "--species presets are converted to it."
         ),
     )
-    p.add_argument("--correlation", required=True, help="CorrelationField .am")
-    p.add_argument("--orientation", required=True, help="OrientationField .am")
-    p.add_argument(
-        "-o",
-        "--output",
-        help="Output spatial graph .am (default: <prefix>.CorrelationLines.am, "
-        "<prefix> = the correlation file's path without .CorrelationField.am)",
-    )
+    p.add_argument("--correlation", required=True, help="CorrelationField .mrc or .am")
+    p.add_argument("--orientation", required=True, help="OrientationField .mrc or .am")
+    _add_prefix_arg(p, "the correlation file's path without .CorrelationField.<ext>")
     _add_species_arg(p)
     _add_trace_args(p)
+    _add_amira_arg(p, "the traced lines as an Amira spatial graph")
     _add_device_arg(p)
     p.set_defaults(func=_run_trace)
 
 
 def _add_trace_args(p) -> None:
     """Tracing options (shared by trace and run)."""
-    p.add_argument(
-        "--label-volume",
-        metavar="MRC",
-        help="Also write the centerlines as an instance-label volume (uint16 "
-        "MRC, same grid as the correlation field): label n is the n-th traced "
-        "line, i.e. edge n-1 of the spatial graph; 0 is background",
-    )
     p.add_argument(
         "--min-seed",
         type=float,
@@ -588,9 +608,10 @@ def _add_run_parser(sub) -> None:
         description=(
             "Run 'cyltrace correlate' and then 'cyltrace trace' on its output, "
             "e.g. 'cyltrace run tomo.mrc --contrast dark --species microtubule'. "
-            "Writes <prefix>.CorrelationField.am, <prefix>.OrientationField.am "
-            "and <prefix>.CorrelationLines.am. Lengths are in the unit of the "
-            "input's voxel size (Angstrom for .mrc)."
+            "Writes <prefix>.CorrelationField.mrc, <prefix>.OrientationField.mrc, "
+            "<prefix>.CorrelationLines.mrc and <prefix>.CorrelationLines.star "
+            "(plus the Amira .am versions with --amira). Lengths are in the unit "
+            "of the input's voxel size (Angstrom for .mrc)."
         ),
     )
     p.add_argument("input", help="Tomogram, .am or .mrc")
@@ -598,26 +619,51 @@ def _add_run_parser(sub) -> None:
     _add_species_arg(p)
     _add_correlate_args(p)
     _add_trace_args(p)
+    _add_amira_arg(p, "the fields and the traced lines as Amira .am files")
     _add_device_arg(p)
     p.set_defaults(func=_run_run)
 
 
 def _run_run(args) -> int:
-    """``cyltrace run``: correlate, then trace the fields it wrote."""
-    _run_correlate(args)
-    prefix = args.output_prefix  # resolved by _run_correlate
-    args.correlation = f"{prefix}.CorrelationField.am"
-    args.orientation = f"{prefix}.OrientationField.am"
-    args.output = f"{prefix}.CorrelationLines.am"
-    return _run_trace(args)
+    """``cyltrace run``: correlate, then trace the fields in memory (in the
+    input's units, so explicit lengths mean the same in both steps)."""
+    corr, orient = _correlate(args)
+    return _trace(args, corr, orient)  # args.output_prefix set by _correlate
+
+
+def _read_field(path: str) -> AmiraLattice:
+    """Read a correlation or orientation field, ``.am`` or MRC by extension."""
+    if Path(path).suffix.lower() == ".am":
+        return read_lattice(path)
+    try:
+        lattice = read_mrc_lattice(path)
+        lattice.data = np.require(lattice.data, requirements="W")  # torch wants this
+        return lattice
+    except ValueError as err:
+        if "byte MRC" in str(err):
+            raise SystemExit(
+                f"error: {path} is a byte MRC; cyltrace writes 16-bit fields, "
+                "so convert it to 16-bit first"
+            ) from None
+        raise SystemExit(f"error: {err}") from None
 
 
 def _run_trace(args) -> int:
-    """``cyltrace trace``. Fills ``args.output``, unset tracing options
-    (``--species`` preset or defaults) and unset thresholds (80 % / 70 % of
-    the correlation maximum) in place."""
-    corr = read_lattice(args.correlation)
-    orient = read_lattice(args.orientation)
+    """``cyltrace trace``. Fills ``args.output_prefix`` in place."""
+    corr = _read_field(args.correlation)
+    orient = _read_field(args.orientation)
+    if args.output_prefix is None:
+        stem = Path(args.correlation).with_suffix("").name
+        stem = stem.removesuffix(".CorrelationField")
+        args.output_prefix = str(Path(args.correlation).with_name(stem))
+    return _trace(args, corr, orient)
+
+
+def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
+    """Trace lines through the fields and write them under
+    ``args.output_prefix``. Fills unset tracing options (``--species`` preset
+    or defaults) and unset thresholds (80 % / 70 % of the correlation maximum)
+    in place."""
     if corr.data.shape != orient.data.shape:
         raise SystemExit(
             f"error: correlation {corr.data.shape} and orientation "
@@ -630,16 +676,6 @@ def _run_trace(args) -> int:
     voxel = corr.voxel_size
     if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
         raise SystemExit(f"error: voxel size must be isotropic, got {voxel}")
-    if args.output is None:
-        name = Path(args.correlation).name
-        stem = (
-            name[: -len(".CorrelationField.am")]
-            if name.endswith(".CorrelationField.am")
-            else Path(name).stem
-        )
-        args.output = str(
-            Path(args.correlation).with_name(f"{stem}.CorrelationLines.am")
-        )
     _apply_species(
         args,
         corr.units,
@@ -685,26 +721,104 @@ def _run_trace(args) -> int:
         file=sys.stderr,
     )
     start = time.time()
-    lines = trace_lines(
-        corr.data,
-        orient.data,
-        orientation_code_table(),
-        params,
-        float(voxel[0]),
-        device=devices[0],
-    )
-    graph = lines_to_spatial_graph(lines, corr.origin, float(voxel[0]), corr.units)
-    write_spatial_graph(args.output, graph)
-    if args.label_volume:
-        _write_label_volume(args.label_volume, lines, corr)
+    report, finish = _trace_reporter()
+    try:
+        lines = trace_lines(
+            corr.data,
+            orient.data,
+            orientation_code_table(),
+            params,
+            float(voxel[0]),
+            device=devices[0],
+            progress=report,
+        )
+    finally:
+        finish()
+    prefix = f"{args.output_prefix}.CorrelationLines"
+    pixel_size = float(voxel[0]) * _angstrom_per_unit(corr.units, f"{prefix}.star")
+    written = []
+    if args.amira:  # first: the full-resolution result survives any later error
+        graph = lines_to_spatial_graph(lines, corr.origin, float(voxel[0]), corr.units)
+        write_spatial_graph(f"{prefix}.am", graph)
+        written.append(f"{prefix}.am")
+    write_lines_star(f"{prefix}.star", lines, pixel_size)
+    written.append(f"{prefix}.star")
     total = sum(line.length(float(voxel[0])) for line in lines)
     print(
         f"Traced {len(lines)} lines, total length {total:.4g} {units}, "
-        f"in {time.time() - start:.1f} s -> {args.output}"
-        + (f", {args.label_volume}" if args.label_volume else ""),
+        f"in {time.time() - start:.1f} s",
         file=sys.stderr,
     )
+    if not lines:
+        print(
+            "warning: no lines were traced. Either no voxel reached --min-seed "
+            f"({args.min_seed:g}; correlation maximum {peak:g}) or every line "
+            f"was shorter than --min-length ({args.min_length:g}). "
+            "The outputs are empty.",
+            file=sys.stderr,
+        )
+    try:
+        labels = lines_to_label_volume(lines, corr.data.shape)
+    except ValueError as err:
+        if "too many filaments" in str(err):
+            raise SystemExit(
+                f"error: too many filaments ({len(lines)}) for the uint16 "
+                f"instance mask; wrote {', '.join(written)} but no "
+                f"{prefix}.mrc"
+            ) from None
+        raise
+    write_mrc_lattice(
+        f"{prefix}.mrc", AmiraLattice(labels, corr.bounding_box, corr.units)
+    )
+    written.append(f"{prefix}.mrc")
+    print("-> " + ", ".join(written), file=sys.stderr)
     return 0
+
+
+def _trace_reporter(stream=None, clock=time.monotonic):
+    """``(report, finish)`` for ``trace_lines(progress=...)``.
+
+    ``report`` prints how many lines are traced so far, every 1 s during the
+    first 10 s and every 10 s after that. On a terminal the message is
+    rewritten in place and ``finish`` clears it; otherwise each is a new line.
+    """
+    stream = stream or sys.stderr
+    tty = stream.isatty()
+    start = last = clock()
+    shown = False
+
+    def report(done: int, total: int, n_lines: int) -> None:
+        nonlocal last, shown
+        now = clock()
+        if now - last < (1.0 if now - start < 10 else 10.0):
+            return
+        last, shown = now, True
+        message = (
+            f"Traced {n_lines} lines so far ({done:,} of {total:,} seed voxels "
+            f"checked, {now - start:.0f} s)"
+        )
+        stream.write(f"\r\x1b[K{message}" if tty else f"{message}\n")
+        stream.flush()
+
+    def finish() -> None:
+        if shown and tty:
+            stream.write("\r\x1b[K")
+            stream.flush()
+
+    return report, finish
+
+
+def _angstrom_per_unit(units: str | None, path: str) -> float:
+    """Angstrom per ``units``; warns and returns 1 for unknown units."""
+    scale = ANGSTROM_PER_UNIT.get((units or "").lower())
+    if scale is None:
+        print(
+            f"warning: unknown units {units!r}; {path} gets its pixel size in "
+            "the input's units, not Angstrom",
+            file=sys.stderr,
+        )
+        return 1.0
+    return scale
 
 
 def _devices(text: str | None) -> list[str]:
@@ -741,7 +855,7 @@ def _apply_species(args, units: str | None, required, defaults) -> None:
     names = (*required, *defaults)
     unset = [n for n in names if getattr(args, n) is None]
     if args.species and unset:
-        scale = _ANGSTROM_PER_UNIT.get((units or "").lower())
+        scale = ANGSTROM_PER_UNIT.get((units or "").lower())
         if scale is None:
             raise SystemExit(
                 f"error: cannot convert the {args.species} preset (nm) to the "
@@ -764,37 +878,6 @@ def _apply_species(args, units: str | None, required, defaults) -> None:
     for n, value in defaults.items():
         if getattr(args, n) is None:
             setattr(args, n, value)
-
-
-# Ångström per unit, for MRC headers (voxel size and origin are in Å).
-_ANGSTROM_PER_UNIT = {
-    "angstrom": 1.0, "a": 1.0, "å": 1.0, "nm": 10.0, "um": 1e4, "µm": 1e4,
-}  # fmt: skip
-
-
-def _write_label_volume(path: str, lines, corr: AmiraLattice) -> None:
-    """Write traced lines as a uint16 instance-label MRC on ``corr``'s grid."""
-    import mrcfile
-
-    try:
-        labels = lines_to_label_volume(lines, corr.data.shape)
-    except ValueError as err:
-        if "too many filaments" in str(err):
-            raise SystemExit("error: too many filaments") from None
-        raise
-    scale = _ANGSTROM_PER_UNIT.get((corr.units or "").lower())
-    if scale is None:
-        print(
-            f"warning: unknown units {corr.units!r}; {path} gets voxel size and "
-            "origin in the input's units, not Angstrom",
-            file=sys.stderr,
-        )
-        scale = 1.0
-    with mrcfile.new(path, overwrite=True) as mrc:
-        mrc.set_data(labels)
-        mrc.voxel_size = tuple(float(v) * scale for v in corr.voxel_size)
-        # Origin = centre of voxel 0, as cyltrace reads MRC origins.
-        mrc.header.origin = tuple(float(o) * scale for o in corr.origin)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ indexed ``[z, y, x]``.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -114,6 +115,7 @@ def trace_lines(
     params: TraceParameters,
     voxel_size: float,
     device: str | torch.device = "cpu",
+    progress: Callable[[int, int, int], None] | None = None,
 ) -> list[TracedLine]:
     """Trace centerlines through a correlation field.
 
@@ -126,6 +128,10 @@ def trace_lines(
         params: Tracing parameters, lengths in the unit of ``voxel_size``.
         voxel_size: Isotropic voxel spacing.
         device: Torch device for the per-step candidate evaluation.
+        progress: Called as ``progress(seeds_done, seeds_total, n_lines)`` after
+            each seed voxel (those above ``min_seed_correlation``, strongest
+            first) has been handled, including seeds already covered by an
+            earlier line. ``n_lines`` counts the lines kept so far.
 
     Returns:
         Lines in the order they were traced, excluding those shorter than
@@ -150,7 +156,7 @@ def trace_lines(
     dirs = dirs / dirs.norm(dim=1, keepdim=True).clamp_min(1e-12)
 
     tracer = _Tracer(corr, orient, dirs, params, voxel_size)
-    return tracer.run()
+    return tracer.run(progress)
 
 
 class _Tracer:
@@ -198,7 +204,7 @@ class _Tracer:
         unit_vectors = grid.float() / dist[:, None]
         return grid, unit_vectors
 
-    def run(self) -> list[TracedLine]:
+    def run(self, progress=None) -> list[TracedLine]:
         threshold = self.params.min_seed_correlation
         flat = self.corr.reshape(-1)
         seeds = torch.nonzero(flat > threshold).squeeze(1)
@@ -208,18 +214,18 @@ class _Tracer:
         nz, ny, nx = self.corr.shape
 
         lines = []
-        for s in seeds:
-            if excluded_flat[s]:  # updated in place as lines are marked
-                continue
-            seed = torch.tensor(
-                [s % nx, (s // nx) % ny, s // (nx * ny)], device=self.device
-            )
-            line = self._trace_from(seed)
-            if line is None:
-                continue
-            self._mark_excluded(line.points)
-            if line.length(self.voxel_size) >= self.params.min_length:
-                lines.append(line)
+        for done, s in enumerate(seeds, start=1):
+            if not excluded_flat[s]:  # updated in place as lines are marked
+                seed = torch.tensor(
+                    [s % nx, (s // nx) % ny, s // (nx * ny)], device=self.device
+                )
+                line = self._trace_from(seed)
+                if line is not None:
+                    self._mark_excluded(line.points)
+                    if line.length(self.voxel_size) >= self.params.min_length:
+                        lines.append(line)
+            if progress is not None:
+                progress(done, len(seeds), len(lines))
         return lines
 
     def _trace_from(self, seed: torch.Tensor) -> TracedLine | None:

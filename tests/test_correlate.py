@@ -9,6 +9,7 @@ from cyltrace.correlate import (
     CylinderTemplate,
     cylinder_correlation,
     half_sphere_orientations,
+    _tile_slices,
     rasterize_cylinder,
     template_half_width,
 )
@@ -374,3 +375,30 @@ def test_matches_amira_reference(amira_reference, dataset):
         assert rates.false_negative_rate < ref.line_rates
     else:
         assert rates.false_negative_rate < 0.1
+
+
+def test_progress_reports_every_orientation_and_leaves_result_unchanged():
+    vol = tube_volume((1, 2, 0), noise=0.5)
+    calls = []
+    plain = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    res = cylinder_correlation(
+        vol, MT, 1.0, angular_sampling=30, progress=lambda d, t: calls.append((d, t))
+    )
+    n = len(res.orientations)
+    assert calls == [(i, n) for i in range(1, n + 1)]
+    np.testing.assert_array_equal(res.correlation, plain.correlation)
+    np.testing.assert_array_equal(res.orientation_index, plain.orientation_index)
+
+
+def test_progress_total_counts_tiles():
+    vol = tube_volume((1, 2, 0), noise=0.5)
+    calls = []
+    res = cylinder_correlation(
+        vol, MT, 1.0, angular_sampling=30, tile_size=24,
+        progress=lambda d, t: calls.append((d, t)),
+    )  # fmt: skip
+    n_tiles = len(_tile_slices(vol.shape, (24, 24, 24)))
+    assert n_tiles > 1
+    assert {t for _, t in calls} == {n_tiles * len(res.orientations)}
+    assert [d for d, _ in calls] == list(range(1, len(calls) + 1))
+    assert calls[-1][0] == calls[-1][1]
