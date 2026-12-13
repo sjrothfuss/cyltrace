@@ -10,9 +10,10 @@ cyltrace run tomo.mrc --contrast dark --species microtubule
 ```
 
 correlates the tomogram, then traces the result, writing
-`tomo.CorrelationField.am`, `tomo.OrientationField.am` and
-`tomo.CorrelationLines.am` next to the input. `run` accepts every `correlate`
-and `trace` option below; `cyltrace <command> --help` lists them all.
+`tomo.CorrelationField.mrc`, `tomo.OrientationField.mrc`,
+`tomo.CorrelationLines.mrc` and `tomo.CorrelationLines.star` next to the
+input. `run` accepts every `correlate` and `trace` option below;
+`cyltrace <command> --help` lists them all.
 
 Defaults shared by the commands:
 
@@ -35,9 +36,12 @@ Defaults shared by the commands:
   e.g. segmentations.
 - `--min-seed` / `--min-continuation`: 80 % / 70 % of the correlation field's
   maximum, with a note that this may not suit your data.
-- Outputs: `correlate` / `run` write `<prefix>.*` with `-o PREFIX` defaulting
-  to the input's path without its extension; `trace -o` defaults to the
-  correlation file's prefix + `.CorrelationLines.am`.
+- Outputs: every command writes `<prefix>.*`. `-o PREFIX` defaults to the
+  input's path without its extension (`correlate`, `run`) or the correlation
+  file's path without `.CorrelationField.<ext>` (`trace`).
+- `--amira` also writes each output as an Amira `.am` file (the fields as
+  AmiraMesh lattices, the lines as a spatial graph), e.g. to compare with
+  Amira.
 
 ## Missing wedge: `cyltrace wedge`
 
@@ -61,8 +65,9 @@ cyltrace correlate tomo.rec --mrc-bytes signed \
     --contrast dark --tilt-angles tomo_fid.tlt --tilt-axis y
 ```
 
-writes `tomo.CorrelationField.am` (byte scale, 255 × CC; `--float` for CC in
-[-1, 1]) and `tomo.OrientationField.am` (Amira orientation codes). Lengths are
+writes `tomo.CorrelationField.mrc` (byte scale, 255 × CC, stored as 16-bit
+because MRC has no unsigned byte; `--float` for CC in [-1, 1]) and
+`tomo.OrientationField.mrc` (Amira orientation codes, 16-bit). Lengths are
 in the input's voxel-size unit (Å for MRC). Main options:
 
 - `--contrast bright|dark` (default bright on dark; raw tomograms are
@@ -89,18 +94,18 @@ in the input's voxel-size unit (Å for MRC). Main options:
 
 ## Step 2: `cyltrace trace`
 
-Input: fields from `cyltrace correlate`, or Amira's Cylinder Correlation output
-saved as uncompressed AmiraMesh.
+Input: fields from `cyltrace correlate` (`.mrc`, or `.am` from `--amira`), or
+Amira's Cylinder Correlation output saved as uncompressed AmiraMesh.
 
 ```bash
 cyltrace trace \
-    --correlation tomo.CorrelationField.am \
-    --orientation tomo.OrientationField.am \
-    --species microtubule --min-seed 180 --min-continuation 140 \
-    --label-volume tomo.labels.mrc
+    --correlation tomo.CorrelationField.mrc \
+    --orientation tomo.OrientationField.mrc \
+    --species microtubule --min-seed 180 --min-continuation 140
 ```
 
-writes the lines as an Amira spatial graph (`tomo.CorrelationLines.am`). The
+writes the lines as `tomo.CorrelationLines.star` and
+`tomo.CorrelationLines.mrc` (below). The
 options follow Amira's *Trace Correlation Lines* ports: `--min-seed`,
 `--min-continuation` (on the field's scale: 255 × CC unless `--float`),
 `--cone-length`, `--cone-angle` (full angle, default 37°), `--min-step`
@@ -110,12 +115,20 @@ Lengths are in the fields' units (Å from `cyltrace correlate` on an MRC; often
 nm for Amira exports). Without `--species`, `--min-distance` defaults to 0,
 which re-traces each filament from many seeds: set it.
 
-`--label-volume FILE.mrc` also writes the centerlines as an instance-label
-volume, like Amira's *Convert Geometry to Label*: uint16, on the correlation
-field's grid (voxel size and origin in Å), one-voxel 26-connected lines, label
-n = the n-th traced line (edge n − 1 of the spatial graph), 0 = background.
-Where lines cross, the line traced first keeps the voxel. More than 65 535
-lines is an error.
+`<prefix>.CorrelationLines.star` is a RELION-style STAR file with one row per
+line point, each line's points in order: `rlnHelicalTubeID` (the line's
+number, from 1 in the order traced), `rlnCoordinateX/Y/Z` (voxels of the
+correlation field, from 0), `rlnHelicalTrackLengthAngst` (distance along the
+line from its first point, Å) and `cylContinuationQuality`. The optics block
+holds the voxel size (`rlnImagePixelSize`, Å).
+
+`<prefix>.CorrelationLines.mrc` holds the same centerlines as an
+instance-label volume, like Amira's *Convert Geometry to Label*: uint16, on
+the correlation field's grid (voxel size and origin in Å), one-voxel
+26-connected lines, label n = line n of the STAR file (edge n − 1 of the
+`--amira` spatial graph), 0 = background. Where lines cross, the line traced
+first keeps the voxel. With more than 65 535 lines the STAR file is still
+written, but the mask is not, and the command ends with an error.
 
 ## Python
 
@@ -137,6 +150,9 @@ lines = trace_lines(result.correlation, result.orientation_index,
                     device="cuda:0")
 labels = lines_to_label_volume(lines, result.correlation.shape)
 ```
+
+`cyltrace.io.star.write_lines_star` and `cyltrace.io.mrc.write_mrc_lattice`
+write the files the commands produce.
 
 To trace Amira's fields instead, read them with
 `cyltrace.io.amira.read_lattice` and pass `orientation_code_table()` as the

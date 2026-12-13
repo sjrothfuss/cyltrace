@@ -38,7 +38,7 @@ cyltrace run actin_segmentation.mrc \
 
 *Harold traces the eight microtubules of this axon (purple, drawn as tubes through the slice) directly from a raw tomogram.
 A membrane segmentation (cyan) is given as an exclusion mask, which stops Harold from tracing between closely apposed membranes.
-This 448 × 543 × 108 voxel volume (25 Å per voxel) takes 32 s on one RTX 2080 Ti, or 15 s on four.*
+This 448 × 543 × 108 voxel volume (25 Å per voxel) takes 32 s on one RTX 2080 Ti, or under 20 s on four.*
 
 [Watch a slice sweep of this trace](docs/figures/microtubules_p12_sweep.mp4) (6 MB).
 
@@ -78,13 +78,20 @@ cyltrace run tomo.mrc --contrast dark --species microtubule
 ```
 
 correlates the tomogram with a cylinder template, then traces the result.
-It writes `tomo.CorrelationField.am`, `tomo.OrientationField.am` and the traced filaments, `tomo.CorrelationLines.am` (an Amira spatial graph), next to the input.
+It writes four files next to the input:
+
+| File | Contents |
+| --- | --- |
+| `tomo.CorrelationLines.star` | the traced filaments: one row per point, numbered by filament |
+| `tomo.CorrelationLines.mrc` | the same filaments as an instance mask (label *n* = filament *n*) |
+| `tomo.CorrelationField.mrc` | the cylinder correlation at every voxel |
+| `tomo.OrientationField.mrc` | the best cylinder orientation at every voxel |
 
 - `--species actin|microtubule` sets the template and tracing parameters; any option given explicitly overrides the preset.
 - `--min-seed` and `--min-continuation` decide what gets traced. They default to 80 % and 70 % of the correlation maximum, which rarely suits real data: set them.
 - Lengths are in the input's voxel-size unit (Å for MRC).
 - Use `--wedge none` for segmentations; for tomograms, Harold measures the missing wedge itself unless you give `--tilt-angles` or `--tilt-range`.
-- `--label-volume FILE.mrc` also writes the filaments as an instance-label volume.
+- `--amira` also writes the fields and the filaments (as a spatial graph) as Amira `.am` files.
 - `cyltrace correlate` and `cyltrace trace` run the two steps separately; `cyltrace wedge` only measures the missing wedge.
 
 `cyltrace <command> --help` lists every option, and [docs/usage.md](docs/usage.md) explains them, the presets and the Python API.
