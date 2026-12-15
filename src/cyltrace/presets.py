@@ -1,8 +1,8 @@
 """Per-species parameter presets for correlation and tracing.
 
 Values are SJR's standard Amira parameters (Notion: "Running Amira Filament
-Tracing", standard actin / MT tracing parameters). Lengths are in nm; the
-command line converts them to the input's units. Seed and continuation
+Tracing", standard actin / MT tracing parameters). Lengths are in nm, as
+the command line takes them. Seed and continuation
 thresholds are not part of a preset: they depend on the correlation field's
 scale and contrast (the CLI defaults them to 80 % / 70 % of its maximum).
 """

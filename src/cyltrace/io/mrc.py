@@ -28,10 +28,11 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
 
     Returns:
         Lattice with ``bounding_box`` from the header origin and voxel size
-        (origin = centre of voxel 0) and ``units = "Angstrom"``.
+        (origin = centre of voxel 0) and ``units = "Angstrom"``. A header
+        without a voxel size gives voxel size 0: callers must supply one.
 
     Raises:
-        ValueError: Not 3-D, byte data without ``byte_sign``, or no voxel size.
+        ValueError: Not 3-D, or byte data without ``byte_sign``.
     """
     import mrcfile
 
@@ -49,8 +50,7 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
                 "byte MRC; pass --mrc-bytes signed or --mrc-bytes unsigned"
             )
         data = data.view(np.uint8 if byte_sign == "unsigned" else np.int8)
-    if np.any(voxel <= 0):
-        raise ValueError(f"{path} has no voxel size in its header")
+    voxel = np.maximum(voxel, 0)
     nz, ny, nx = data.shape
     bbox = []
     for o, v, n in zip(origin, voxel, (nx, ny, nz)):

@@ -17,9 +17,17 @@ input. `run` accepts every `correlate` and `trace` option below;
 
 Defaults shared by the commands:
 
+- Lengths (template, cone, distances) are in nm on every command, converted
+  to voxels with the input's pixel size: the MRC header's (Å), or the unit
+  stated in an `.am` file. `--angpix Å` replaces it when it is missing or wrong
+  (the Amira microtubule tutorial data, for example, says 117.8 Å for 11.78 Å),
+  and the outputs are written with the corrected value, so later commands on
+  them need no override. Without `--angpix`, a header with no pixel size, an
+  `.am` file with an unknown unit or anisotropic voxels is an error; a pixel
+  size of exactly 1 and lengths under a voxel or longer than the volume give
+  warnings. The log shows the pixel size used and where it came from.
 - `--species actin|microtubule` fills in the template and tracing parameters
-  below (nm, converted to the input's units, which must then be known: Å for
-  MRC). Options given explicitly override the preset. Without `--species`,
+  below (nm). Options given explicitly override the preset. Without `--species`,
   `--length`, `--outer-radius`, `--mask-radius` (correlate) and
   `--cone-length` (trace) are required.
 
@@ -61,14 +69,17 @@ does the same by default, optionally on another tomogram
 
 ```bash
 cyltrace correlate tomo.rec --mrc-bytes signed \
-    --length 1500 --outer-radius 140 --inner-radius 86 --mask-radius 190 \
+    --length 150 --outer-radius 14 --inner-radius 8.6 --mask-radius 19 \
     --contrast dark --tilt-angles tomo_fid.tlt --tilt-axis y
 ```
 
 writes `tomo.CorrelationField.mrc` (byte scale, 255 × CC, stored as 16-bit
 because MRC has no unsigned byte; `--float` for CC in [-1, 1]) and
 `tomo.OrientationField.mrc` (Amira orientation codes, 16-bit). Lengths are
-in the input's voxel-size unit (Å for MRC). Main options:
+in nm. The template must fit the volume: an outer or mask cylinder diameter
+wider than the smallest axis (often z), or a template box (about
+2·√((length/2)² + mask radius²) voxels, needed in any orientation) larger than
+it, is an error. Main options:
 
 - `--contrast bright|dark` (default bright on dark; raw tomograms are
   usually dark); `--inner-radius` 0 gives a solid cylinder.
@@ -85,8 +96,8 @@ in the input's voxel-size unit (Å for MRC). Main options:
   input; CC is 0 where it is set (above the middle of its value range).
   Binarize label maps first. Fully masked regions are skipped; other voxels
   get the same CC as without a mask.
-- `--threshold`: CC = 0 where the local standard deviation is below it
-  (default 1e-5).
+- `--min-std`: CC = 0 where the input's standard deviation under the mask
+  cylinder is below it, in the input's intensity units (default 1e-5).
 - `--mrc-bytes signed|unsigned`: required for byte (mode 0) MRCs and byte
   masks other than 0/1.
 - Large volumes are tiled to fit GPU memory (`--tile-size` to override);
@@ -111,8 +122,8 @@ options follow Amira's *Trace Correlation Lines* ports: `--min-seed`,
 `--cone-length`, `--cone-angle` (full angle, default 37°), `--min-step`
 (a fraction of the cone length, default 0.1; Amira's port is a percentage),
 `--direction-coefficient` (default 0.3), `--min-distance` and `--min-length`.
-Lengths are in the fields' units (Å from `cyltrace correlate` on an MRC; often
-nm for Amira exports). Without `--species`, `--min-distance` defaults to 0,
+Lengths are in nm (`--angpix` as for `correlate`; Amira exports state their
+unit, so check it is right). Without `--species`, `--min-distance` defaults to 0,
 which re-traces each filament from many seeds: set it.
 
 `<prefix>.CorrelationLines.star` is a RELION-style STAR file with one row per
@@ -136,7 +147,8 @@ written, but the mask is not, and the command ends with an error.
 from cyltrace.correlate import CylinderTemplate, cylinder_correlation
 from cyltrace.trace import TraceParameters, lines_to_label_volume, trace_lines
 
-# volume: (z, y, x) array; lengths in the unit of voxel_size (here Å)
+# volume: (z, y, x) array; lengths in the unit of voxel_size (here Å;
+# the command line converts its nm options the same way)
 template = CylinderTemplate(length=1500, outer_radius=140, inner_radius=86,
                             mask_radius=190, contrast="dark")
 result = cylinder_correlation(volume, template, voxel_size=13.2,

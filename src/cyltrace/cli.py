@@ -14,7 +14,11 @@ from pathlib import Path
 
 import numpy as np
 
-from cyltrace.correlate import CylinderTemplate, cylinder_correlation
+from cyltrace.correlate import (
+    CylinderTemplate,
+    cylinder_correlation,
+    template_half_width,
+)
 from cyltrace.io.amira import (
     AmiraLattice,
     orientation_code_table,
@@ -57,16 +61,19 @@ def _add_correlate_parser(sub) -> None:
             "half-sphere orientations and write <prefix>.CorrelationField.mrc "
             "and <prefix>.OrientationField.mrc (Amira's orientation codes; "
             "with --amira also the Amira-compatible .am versions). "
-            "Lengths are in the unit of the input's voxel size (file units for "
-            ".am, Angstrom for .mrc); --species presets are converted to it."
+            "Lengths are in nm, converted to voxels with the input's pixel size "
+            "(from its header, or --angpix)."
         ),
     )
     p.add_argument("input", help="Tomogram, .am or .mrc")
     _add_prefix_arg(p)
     _add_species_arg(p)
-    _add_correlate_args(p)
+    _add_angpix_arg(p, "the input's")
+    _add_mrc_bytes_arg(p)
+    _add_float_arg(p)
     _add_amira_arg(p, "the correlation and orientation fields")
-    _add_device_arg(p)
+    _add_correlate_args(p)
+    _add_compute_args(p)
     p.set_defaults(func=_run_correlate)
 
 
@@ -87,11 +94,38 @@ def _add_species_arg(p) -> None:
     )
 
 
+def _add_angpix_arg(p, whose: str) -> None:
+    p.add_argument(
+        "--angpix",
+        type=float,
+        metavar="ANGSTROM",
+        help=f"Pixel size in Angstrom, replacing {whose} header value (for a "
+        "missing or wrong one); the outputs' headers get it",
+    )
+
+
+def _add_mrc_bytes_arg(p) -> None:
+    p.add_argument(
+        "--mrc-bytes",
+        choices=["signed", "unsigned"],
+        help="How to read mode-0 MRC data (required for byte MRCs: the "
+        "standard says signed, IMOD and Amira write unsigned)",
+    )
+
+
+def _add_float_arg(p) -> None:
+    p.add_argument(
+        "--float",
+        action="store_true",
+        help="Write float CC in [-1, 1] instead of Amira's byte scale (255 x CC)",
+    )
+
+
 def _add_amira_arg(p, what: str) -> None:
     p.add_argument(
         "--amira",
         action="store_true",
-        help=f"Also write {what} as Amira .am files",
+        help=f"Also write {what} (Amira .am)",
     )
 
 
@@ -103,42 +137,71 @@ def _add_device_arg(p) -> None:
     )
 
 
+def _add_compute_args(p, tile_size: bool = True) -> None:
+    g = p.add_argument_group("compute")
+    _add_device_arg(g)
+    if tile_size:
+        g.add_argument(
+            "--tile-size",
+            type=int,
+            help="Process in cubic tiles of this many voxels to bound GPU memory "
+            "(default: from free GPU memory; untiled on the CPU)",
+        )
+
+
 def _add_correlate_args(p) -> None:
-    """Template, wedge and correlation options (shared by correlate and run)."""
+    """Template, correlation and wedge option groups (shared by correlate and
+    run)."""
+    g = p.add_argument_group("template", "Cylinder geometry, nm.")
     preset = " (required unless --species)"
-    p.add_argument("--length", type=float, help="Cylinder length" + preset)
-    p.add_argument("--outer-radius", type=float, help="Outer cylinder radius" + preset)
-    p.add_argument(
+    g.add_argument("--length", type=float, help="Cylinder length" + preset)
+    g.add_argument("--outer-radius", type=float, help="Outer cylinder radius" + preset)
+    g.add_argument(
         "--inner-radius",
         type=float,
         help="Inner radius (hollow cylinder); default 0 (solid) or the preset",
     )
-    p.add_argument("--mask-radius", type=float, help="Mask cylinder radius" + preset)
-    p.add_argument(
+    g.add_argument("--mask-radius", type=float, help="Mask cylinder radius" + preset)
+    g.add_argument(
         "--contrast",
         choices=["bright", "dark"],
         default="bright",
         help="bright on dark (default) or dark on bright",
     )
-    p.add_argument(
+
+    g = p.add_argument_group("correlation")
+    g.add_argument(
         "--angular-sampling",
         type=float,
         default=5.0,
         help="Orientation step, degrees (default 5)",
     )
-    p.add_argument(
+    g.add_argument(
         "--min-angle-to-z",
         type=float,
         default=0.0,
         help="Skip orientations within this angle of z, degrees (default 0)",
     )
-    p.add_argument(
-        "--threshold",
+    g.add_argument(
+        "--min-std",
         type=float,
         default=1e-5,
-        help="CC = 0 where local std is below this (default 1e-5)",
+        help="CC = 0 where the input's standard deviation under the mask "
+        "cylinder is below this, in the input's intensity units, e.g. to skip "
+        "empty regions of a segmentation (default 1e-5)",
     )
-    p.add_argument(
+    g.add_argument(
+        "--mask",
+        metavar="MRC",
+        help="Binary exclusion mask (e.g. 0/1), same shape as the input: CC "
+        "is 0 where the mask is set, i.e. above the middle of its value range. "
+        "Label maps with several values are not supported: binarize them "
+        "first. Entirely masked tiles are skipped, and the computation is "
+        "cropped to the unmasked region where that is cheaper",
+    )
+
+    g = p.add_argument_group("missing wedge")
+    g.add_argument(
         "--wedge",
         choices=["none", "solid", "slices", "estimate"],
         help="Missing-wedge correction: none, solid (Amira), slices (one "
@@ -149,59 +212,34 @@ def _add_correlate_args(p) -> None:
         "--tilt-range, else estimate. Use none for segmentations and other "
         "inputs without a missing wedge",
     )
-    p.add_argument(
+    g.add_argument(
         "--estimate-from",
         metavar="TOMOGRAM",
         help="With --wedge estimate: measure the wedge on this tomogram "
         "instead of the input, e.g. the raw reconstruction of a denoised or "
         "cropped input (denoising hides the individual tilts)",
     )
-    p.add_argument(
+    g.add_argument(
         "--tilt-angles",
         help="Tilt angles: IMOD .tlt (preferred) or SerialEM .mdoc",
     )
-    p.add_argument(
+    g.add_argument(
         "--tilt-range",
         type=float,
         nargs=2,
         metavar=("MIN", "MAX"),
         help="Tilt range in degrees for --wedge solid without --tilt-angles",
     )
-    p.add_argument(
+    g.add_argument(
         "--tilt-axis",
         choices=["y", "x", "xy"],
         help="Tilt axis; xy = dual-axis series, same angles about both (default y)",
     )
-    p.add_argument(
+    g.add_argument(
         "--axis-elevation",
         type=float,
         help="Tilt-axis elevation towards +z, degrees (IMOD XAXISTILT; "
         "cyltrace wedge measures it; default 0)",
-    )
-    p.add_argument(
-        "--mask",
-        metavar="MRC",
-        help="Binary exclusion mask (e.g. 0/1), same shape as the input: CC "
-        "is 0 where the mask is set, i.e. above the middle of its value range. "
-        "Label maps with several values are not supported: binarize them "
-        "first. Entirely masked tiles are skipped, and the computation is "
-        "cropped to the unmasked region where that is cheaper",
-    )
-    p.add_argument(
-        "--mrc-bytes",
-        choices=["signed", "unsigned"],
-        help="How to read mode-0 MRC data (required for byte MRCs: the "
-        "standard says signed, IMOD and Amira write unsigned)",
-    )
-    p.add_argument(
-        "--float",
-        action="store_true",
-        help="Write float CC in [-1, 1] instead of Amira's byte scale (255 x CC)",
-    )
-    p.add_argument(
-        "--tile-size",
-        type=int,
-        help="Process in cubic tiles of this many voxels to bound GPU memory",
     )
 
 
@@ -220,17 +258,7 @@ def _add_wedge_parser(sub) -> None:
     p.add_argument(
         "-o", "--output", help="Write the tilt angles (or the range) as a .tlt"
     )
-    p.add_argument(
-        "--mrc-bytes",
-        choices=["signed", "unsigned"],
-        help="How to read mode-0 MRC data (required for byte MRCs)",
-    )
-    p.add_argument(
-        "--tile-size",
-        type=int,
-        default=512,
-        help="Tile edge in y, x (tiles span the full depth; default 512)",
-    )
+    _add_mrc_bytes_arg(p)
     p.add_argument(
         "--band",
         type=float,
@@ -238,7 +266,14 @@ def _add_wedge_parser(sub) -> None:
         metavar=("LOW", "HIGH"),
         help="Frequency band, cycles/voxel (default: chosen from the data)",
     )
-    _add_device_arg(p)
+    g = p.add_argument_group("compute")
+    _add_device_arg(g)
+    g.add_argument(
+        "--tile-size",
+        type=int,
+        default=512,
+        help="Tile edge in y, x (tiles span the full depth; default 512)",
+    )
     p.set_defaults(func=_run_wedge)
 
 
@@ -320,6 +355,107 @@ def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
         return read_mrc_lattice(path, mrc_bytes)
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
+
+
+def _in_nm(lattice: AmiraLattice, path: str, angpix: float | None) -> AmiraLattice:
+    """``lattice`` with coordinates in nm and isotropic voxels.
+
+    The pixel size is ``angpix`` (Angstrom) if given, which keeps the origin's
+    position in voxels (0 if the header has no pixel size); otherwise it is the
+    header's, converted from the lattice's units. Unknown units or a missing
+    pixel size are an error without ``angpix``; a pixel size of exactly 1 (a
+    common default for an unset header) is a warning.
+    """
+    voxel = lattice.voxel_size  # file units; 0 if the header has none
+    if angpix is not None:
+        if not angpix > 0:
+            raise SystemExit(f"error: --angpix must be positive, got {angpix:g}")
+        nm = angpix / 10
+        origin = np.divide(lattice.origin, voxel, out=np.zeros(3), where=voxel > 0)
+    else:
+        scale = ANGSTROM_PER_UNIT.get((lattice.units or "").lower())
+        if scale is None:
+            raise SystemExit(
+                f"error: {path}: unknown length unit {lattice.units!r}; pass "
+                "--angpix (pixel size in Angstrom)"
+            )
+        if not np.all(voxel > 0):
+            raise SystemExit(
+                f"error: {path} has no pixel size in its header; pass --angpix "
+                "(pixel size in Angstrom)"
+            )
+        if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
+            raise SystemExit(
+                f"error: {path}: voxel size must be isotropic, got {voxel}; pass "
+                "--angpix to override"
+            )
+        if abs(voxel[0] - 1) < 1e-6:
+            print(
+                f"warning: {path} has a pixel size of exactly 1 {lattice.units} "
+                "in its header, a common default for an unset one; if it is "
+                "wrong, pass --angpix (pixel size in Angstrom)",
+                file=sys.stderr,
+            )
+        nm = float(voxel[0]) * scale / 10
+        origin = lattice.origin / voxel
+    lo = origin * nm
+    hi = lo + (np.array(lattice.shape_xyz) - 1) * nm
+    bbox = tuple(float(v) for pair in zip(lo, hi) for v in pair)
+    return AmiraLattice(lattice.data, bbox, "nm")
+
+
+def _pixel_size_note(lattice: AmiraLattice, angpix: float | None) -> str:
+    """``"pixel size X A (header)"`` or ``(--angpix)``, for the log."""
+    source = "--angpix" if angpix is not None else "header"
+    return f"pixel size {lattice.voxel_size[0] * 10:.4g} A ({source})"
+
+
+def _warn_if_implausible(
+    lengths: dict[str, float], nm_per_voxel: float, shape, angpix: float | None
+) -> None:
+    """Warn about lengths (nm) under 1 voxel or longer than the volume: the
+    usual sign of a wrong pixel size."""
+    for flag, value in lengths.items():
+        voxels = value / nm_per_voxel
+        if value > 0 and not 1 <= voxels <= max(shape):
+            source = "--angpix" if angpix is not None else "the header"
+            print(
+                f"warning: {flag} {value:g} nm is {voxels:.3g} voxels at "
+                f"{nm_per_voxel * 10:.4g} A per voxel (from {source}); check "
+                "the pixel size and the value",
+                file=sys.stderr,
+            )
+
+
+def _check_template_fits(template: CylinderTemplate, nm_per_voxel: float, shape):
+    """Error if the template does not fit the volume's smallest axis: first the
+    outer and mask cylinder diameters (often a radius in the wrong unit, or a
+    volume thin in z), then the cubic box the correlation needs around the
+    template and mask in any orientation."""
+    axis = int(np.argmin(shape))  # shape is (z, y, x)
+    smallest = (
+        f"the volume's smallest axis ({'zyx'[axis]}: {shape[axis]} voxels at "
+        f"{nm_per_voxel * 10:.4g} A per voxel)"
+    )
+    for flag, radius in (
+        ("--outer-radius", template.outer_radius),
+        ("--mask-radius", template.mask_radius),
+    ):
+        diameter = 2 * radius / nm_per_voxel
+        if diameter > shape[axis]:
+            raise SystemExit(
+                f"error: {flag} {radius:g} nm gives a {diameter:.4g}-voxel "
+                f"diameter, wider than {smallest}; check the radius and the "
+                "pixel size"
+            )
+    box = 2 * template_half_width(template, nm_per_voxel) + 1
+    if box > shape[axis]:
+        raise SystemExit(
+            f"error: the template needs a {box}-voxel box (from --length "
+            f"{template.length:g} nm and --mask-radius {template.mask_radius:g} "
+            f"nm, in any orientation), larger than {smallest}; shorten "
+            "--length, or use a larger volume"
+        )
 
 
 def _read_exclusion_mask(path: str, shape, mrc_bytes: str | None) -> np.ndarray:
@@ -432,20 +568,27 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
     template options (``--species`` preset or defaults) in place.
 
     Returns:
-        The correlation and orientation-code lattices, in the input's units
-        (``run`` traces them directly).
+        The correlation and orientation-code lattices, in nm (``run`` traces
+        them directly).
     """
-    image = _read_volume(args.input, args.mrc_bytes)
+    image = _in_nm(_read_volume(args.input, args.mrc_bytes), args.input, args.angpix)
     voxel = image.voxel_size
-    if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
-        raise SystemExit(f"error: voxel size must be isotropic, got {voxel}")
     if args.output_prefix is None:
         args.output_prefix = str(Path(args.input).with_suffix(""))
     _apply_species(
         args,
-        image.units,
         required=("length", "outer_radius", "mask_radius"),
         defaults={"inner_radius": 0.0},
+    )
+    _warn_if_implausible(
+        {
+            "--length": args.length,
+            "--outer-radius": args.outer_radius,
+            "--mask-radius": args.mask_radius,
+        },
+        float(voxel[0]),
+        image.data.shape,
+        args.angpix,
     )
     template = CylinderTemplate(
         length=args.length,
@@ -454,6 +597,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         inner_radius=args.inner_radius,
         contrast=args.contrast,
     )
+    _check_template_fits(template, float(voxel[0]), image.data.shape)
     devices = _devices(args.device)
     exclude = None
     if args.mask:
@@ -463,9 +607,9 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
             file=sys.stderr,
         )
     wedge = _correlate_wedge(args, image.data, devices[0])
-    units = image.units or "file units"
     print(
-        f"Volume {image.shape_xyz} (x, y, z), voxel {voxel[0]:.4g} {units}; "
+        f"Volume {image.shape_xyz} (x, y, z), "
+        f"{_pixel_size_note(image, args.angpix)}; "
         f"wedge: {wedge.model if wedge else 'none'}"
         + (f" ({min(wedge.tilt_angles):.1f} to {max(wedge.tilt_angles):.1f} deg, "
            f"{len(wedge.tilt_angles)} tilts, axis {wedge.tilt_axis}, "
@@ -496,7 +640,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
             float(voxel[0]),
             angular_sampling=args.angular_sampling,
             min_angle_to_z=args.min_angle_to_z,
-            std_threshold=args.threshold,
+            std_threshold=args.min_std,
             wedge=wedge,
             devices=devices,
             tile_size=args.tile_size,
@@ -541,60 +685,62 @@ def _add_trace_parser(sub) -> None:
             "<prefix>.CorrelationLines.mrc (one-voxel instance mask, label n = "
             "n-th traced line) and <prefix>.CorrelationLines.star (the line "
             "points; rlnHelicalTubeID = mask label, coordinates in voxels). "
-            "Lengths are in the unit of the input files' coordinates; "
-            "--species presets are converted to it."
+            "Lengths are in nm, converted to voxels with the fields' pixel size "
+            "(from their headers, or --angpix)."
         ),
     )
     p.add_argument("--correlation", required=True, help="CorrelationField .mrc or .am")
     p.add_argument("--orientation", required=True, help="OrientationField .mrc or .am")
     _add_prefix_arg(p, "the correlation file's path without .CorrelationField.<ext>")
     _add_species_arg(p)
+    _add_angpix_arg(p, "the fields'")
+    _add_amira_arg(p, "the traced lines as a spatial graph")
     _add_trace_args(p)
-    _add_amira_arg(p, "the traced lines as an Amira spatial graph")
-    _add_device_arg(p)
+    _add_compute_args(p, tile_size=False)
     p.set_defaults(func=_run_trace)
 
 
 def _add_trace_args(p) -> None:
-    """Tracing options (shared by trace and run)."""
-    p.add_argument(
+    """Tracing option group (shared by trace and run)."""
+    g = p.add_argument_group("tracing", "Lengths in nm.")
+    g.add_argument(
         "--min-seed",
         type=float,
         help="Minimum seed correlation, on the field's scale (255 x CC unless "
         "correlate --float; default: 80%% of the field's maximum)",
     )
-    p.add_argument(
+    g.add_argument(
         "--min-continuation",
         type=float,
         help="Minimum continuation quality (default: 70%% of the field's maximum)",
     )
-    p.add_argument(
+    g.add_argument(
         "--cone-length",
         type=float,
         help="Search cone length = maximum step (required unless --species)",
     )
-    p.add_argument(
+    g.add_argument(
         "--cone-angle",
         type=float,
         help="Full search cone angle, degrees (default 37 or the preset)",
     )
-    p.add_argument(
+    g.add_argument(
         "--min-step",
         type=float,
         help="Minimum step as a fraction of cone length (default 0.1 or the preset)",
     )
-    p.add_argument(
+    g.add_argument(
         "--direction-coefficient",
         type=float,
         default=0.3,
         help="Direction coefficient w (default 0.3)",
     )
-    p.add_argument(
+    g.add_argument(
         "--min-distance",
         type=float,
         help="Exclusion radius around traced lines (default 0 or the preset)",
     )
-    p.add_argument(
+    g.add_argument(
         "--min-length",
         type=float,
         help="Drop lines shorter than this (default 0 or the preset)",
@@ -610,23 +756,26 @@ def _add_run_parser(sub) -> None:
             "e.g. 'cyltrace run tomo.mrc --contrast dark --species microtubule'. "
             "Writes <prefix>.CorrelationField.mrc, <prefix>.OrientationField.mrc, "
             "<prefix>.CorrelationLines.mrc and <prefix>.CorrelationLines.star "
-            "(plus the Amira .am versions with --amira). Lengths are in the unit "
-            "of the input's voxel size (Angstrom for .mrc)."
+            "(plus the Amira .am versions with --amira). Lengths are in nm, "
+            "converted to voxels with the input's pixel size (from its header, "
+            "or --angpix)."
         ),
     )
     p.add_argument("input", help="Tomogram, .am or .mrc")
     _add_prefix_arg(p)
     _add_species_arg(p)
+    _add_angpix_arg(p, "the input's")
+    _add_mrc_bytes_arg(p)
+    _add_float_arg(p)
+    _add_amira_arg(p, "the fields and the traced lines")
     _add_correlate_args(p)
     _add_trace_args(p)
-    _add_amira_arg(p, "the fields and the traced lines as Amira .am files")
-    _add_device_arg(p)
+    _add_compute_args(p)
     p.set_defaults(func=_run_run)
 
 
 def _run_run(args) -> int:
-    """``cyltrace run``: correlate, then trace the fields in memory (in the
-    input's units, so explicit lengths mean the same in both steps)."""
+    """``cyltrace run``: correlate, then trace the fields in memory (in nm)."""
     corr, orient = _correlate(args)
     return _trace(args, corr, orient)  # args.output_prefix set by _correlate
 
@@ -650,8 +799,13 @@ def _read_field(path: str) -> AmiraLattice:
 
 def _run_trace(args) -> int:
     """``cyltrace trace``. Fills ``args.output_prefix`` in place."""
-    corr = _read_field(args.correlation)
-    orient = _read_field(args.orientation)
+    corr = _in_nm(_read_field(args.correlation), args.correlation, args.angpix)
+    orient = _in_nm(_read_field(args.orientation), args.orientation, args.angpix)
+    if not np.allclose(corr.bounding_box, orient.bounding_box, rtol=1e-4, atol=1e-6):
+        raise SystemExit(
+            "error: the correlation and orientation fields have different "
+            "pixel sizes or origins"
+        )
     if args.output_prefix is None:
         stem = Path(args.correlation).with_suffix("").name
         stem = stem.removesuffix(".CorrelationField")
@@ -660,7 +814,7 @@ def _run_trace(args) -> int:
 
 
 def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
-    """Trace lines through the fields and write them under
+    """Trace lines through the fields (lattices in nm) and write them under
     ``args.output_prefix``. Fills unset tracing options (``--species`` preset
     or defaults) and unset thresholds (80 % / 70 % of the correlation maximum)
     in place."""
@@ -674,11 +828,8 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
             f"error: expected ushort orientation codes, got {orient.data.dtype}"
         )
     voxel = corr.voxel_size
-    if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
-        raise SystemExit(f"error: voxel size must be isotropic, got {voxel}")
     _apply_species(
         args,
-        corr.units,
         required=("cone_length",),
         defaults={
             "cone_angle": 37.0,
@@ -686,6 +837,12 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
             "min_distance": 0.0,
             "min_length": 0.0,
         },
+    )
+    _warn_if_implausible(
+        {"--cone-length": args.cone_length},
+        float(voxel[0]),
+        corr.data.shape,
+        args.angpix,
     )
     peak = float(corr.data.max())
     for name, flag, fraction in (
@@ -714,9 +871,8 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
         min_distance=args.min_distance,
         min_length=args.min_length,
     )
-    units = corr.units or "file units"
     print(
-        f"Volume {corr.shape_xyz} (x, y, z), voxel {voxel[0]:.4g} {units}; "
+        f"Volume {corr.shape_xyz} (x, y, z), {_pixel_size_note(corr, args.angpix)}; "
         f"correlation range {corr.data.min()}–{corr.data.max()}",
         file=sys.stderr,
     )
@@ -732,10 +888,12 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
             device=devices[0],
             progress=report,
         )
+    except ValueError as err:  # e.g. lengths under a voxel
+        raise SystemExit(f"error: {err}") from None
     finally:
         finish()
     prefix = f"{args.output_prefix}.CorrelationLines"
-    pixel_size = float(voxel[0]) * _angstrom_per_unit(corr.units, f"{prefix}.star")
+    pixel_size = float(voxel[0]) * 10  # nm -> Angstrom
     written = []
     if args.amira:  # first: the full-resolution result survives any later error
         graph = lines_to_spatial_graph(lines, corr.origin, float(voxel[0]), corr.units)
@@ -745,7 +903,7 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
     written.append(f"{prefix}.star")
     total = sum(line.length(float(voxel[0])) for line in lines)
     print(
-        f"Traced {len(lines)} lines, total length {total:.4g} {units}, "
+        f"Traced {len(lines)} lines, total length {total:.4g} nm, "
         f"in {time.time() - start:.1f} s",
         file=sys.stderr,
     )
@@ -808,19 +966,6 @@ def _trace_reporter(stream=None, clock=time.monotonic):
     return report, finish
 
 
-def _angstrom_per_unit(units: str | None, path: str) -> float:
-    """Angstrom per ``units``; warns and returns 1 for unknown units."""
-    scale = ANGSTROM_PER_UNIT.get((units or "").lower())
-    if scale is None:
-        print(
-            f"warning: unknown units {units!r}; {path} gets its pixel size in "
-            "the input's units, not Angstrom",
-            file=sys.stderr,
-        )
-        return 1.0
-    return scale
-
-
 def _devices(text: str | None) -> list[str]:
     """Torch devices from ``--device``: GPU indices, -1 for CPU, None for all GPUs."""
     import torch
@@ -849,24 +994,17 @@ def _devices(text: str | None) -> list[str]:
     return [f"cuda:{i}" for i in dict.fromkeys(ids)]
 
 
-def _apply_species(args, units: str | None, required, defaults) -> None:
-    """Fill unset options from the ``--species`` preset (converted from nm to
-    ``units``) or from ``defaults``; error on unset ``required`` options."""
+def _apply_species(args, required, defaults) -> None:
+    """Fill unset options from the ``--species`` preset (nm) or from
+    ``defaults``; error on unset ``required`` options."""
     names = (*required, *defaults)
     unset = [n for n in names if getattr(args, n) is None]
     if args.species and unset:
-        scale = ANGSTROM_PER_UNIT.get((units or "").lower())
-        if scale is None:
-            raise SystemExit(
-                f"error: cannot convert the {args.species} preset (nm) to the "
-                f"input's units ({units!r}); give "
-                + ", ".join("--" + n.replace("_", "-") for n in unset)
-            )
-        preset = SPECIES_PRESETS[args.species].in_units(scale / 10)
+        preset = SPECIES_PRESETS[args.species].in_units(1.0)  # nm
         for n in unset:
             setattr(args, n, preset[n])
         values = ", ".join(f"{n.replace('_', ' ')} {preset[n]:g}" for n in unset)
-        print(f"{args.species} preset ({units}): {values}", file=sys.stderr)
+        print(f"{args.species} preset (nm): {values}", file=sys.stderr)
         return
     missing = [n for n in required if getattr(args, n) is None]
     if missing:

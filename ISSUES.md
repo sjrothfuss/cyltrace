@@ -20,7 +20,7 @@ Problems found while running cyltrace on real data. Each entry has the evidence,
 - **Threshold too small.** The default `std_threshold` is 1e-5 in input units, so `var_threshold = (1e-5 / std)²` is ~1e-12 after standardisation (global std ≈ 10). It cannot catch this. The `max(var_threshold, 1e-12)` floor doesn't either.
 - **Result.** `cc = numerator / (n_mask · sqrt(local_var))` divides one round-off term by the square root of another and can come out at any size.
 
-**Workaround (used in the trial).** Pass `--threshold 0.1`, which is in input units. On P74 this removes every CC > 1 (max CC 0.893). It zeroes only voxels whose mask neighbourhood is essentially empty: 2,097 of 95,533 voxels above the seed level (CC > 0.416) were lost, and those were the artefacts.
+**Workaround (used in the trial).** Pass `--min-std 0.1` (named `--threshold` at the time), which is in input units. On P74 this removes every CC > 1 (max CC 0.893). It zeroes only voxels whose mask neighbourhood is essentially empty: 2,097 of 95,533 voxels above the seed level (CC > 0.416) were lost, and those were the artefacts.
 
 **Possible fixes, for whoever picks this up:**
 1. Compute the local mean and variance FFTs (or the whole block) in float64. This costs memory; check the ~62 B/voxel budget in `_estimate_block_bytes`/tiling.

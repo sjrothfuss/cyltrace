@@ -133,6 +133,7 @@ def test_trace_command_rejects_float_orientation(tmp_path):
 
 
 def _tube_mrc(path, dtype=np.float32, voxel_size=10.0):
+    # voxel_size in Angstrom; None leaves the header without one.
     import mrcfile
 
     z, y, x = np.indices((32, 40, 48))
@@ -140,16 +141,18 @@ def _tube_mrc(path, dtype=np.float32, voxel_size=10.0):
     vol = ((rho >= 2) & (rho <= 4)).astype(dtype) * (100 if dtype != np.float32 else 1)
     with mrcfile.new(path, overwrite=True) as mrc:
         mrc.set_data(vol)
-        mrc.voxel_size = voxel_size  # Angstrom
+        if voxel_size is not None:
+            mrc.voxel_size = voxel_size  # Angstrom
     return vol
 
 
 def _correlate_args(tmp_path, src, *extra, wedge="none"):
     # wedge "none" by default: the synthetic tubes have no missing wedge.
+    # Lengths in nm (1 nm voxels by default).
     return [
         "correlate", str(src), "-o", str(tmp_path / "out"),
-        "--length", "160", "--outer-radius", "40", "--inner-radius", "20",
-        "--mask-radius", "60", "--angular-sampling", "15",
+        "--length", "16", "--outer-radius", "4", "--inner-radius", "2",
+        "--mask-radius", "6", "--angular-sampling", "15",
         *(["--wedge", wedge] if wedge else []), *extra,
     ]  # fmt: skip
 
@@ -174,7 +177,7 @@ def test_correlate_then_trace(tmp_path, capsys):
             "--correlation", str(tmp_path / "out.CorrelationField.mrc"),
             "--orientation", str(tmp_path / "out.OrientationField.mrc"),
             "--min-seed", "150", "--min-continuation", "100",
-            "--cone-length", "80", "--min-distance", "60",
+            "--cone-length", "8", "--min-distance", "6",
         ]
     ) == 0  # fmt: skip
     # Default prefix: the correlation path without .CorrelationField.mrc.
@@ -200,7 +203,8 @@ def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
         mrc = read_mrc_lattice(tmp_path / f"out.{name}.mrc")
         assert am.data.dtype == dtype
         np.testing.assert_array_equal(am.data, mrc.data)
-        np.testing.assert_allclose(am.voxel_size, mrc.voxel_size)
+        assert am.units == "nm"  # the .mrc is in Angstrom
+        np.testing.assert_allclose(10 * am.voxel_size, mrc.voxel_size)
 
 
 def test_correlate_wedge_and_float_output(tmp_path):
@@ -225,6 +229,27 @@ def test_correlate_argument_errors(tmp_path):
     _tube_mrc(tmp_path / "tomo.mrc")
     with pytest.raises(SystemExit, match="tilt-angles"):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
+
+
+def test_correlate_min_std_zeroes_low_variance_regions(tmp_path):
+    from cyltrace.io.mrc import read_mrc_lattice
+
+    _tube_mrc(tmp_path / "tomo.mrc")  # 0/1 values: local std is at most 0.5
+    args = _correlate_args(tmp_path, tmp_path / "tomo.mrc", "--min-std", "1")
+    assert main(args) == 0
+    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc").data
+    assert not cc.any()
+    with pytest.raises(SystemExit):  # renamed to --min-std
+        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--threshold", "1"))
+
+
+def test_help_groups_options(capsys):
+    with pytest.raises(SystemExit):
+        main(["run", "--help"])
+    out = capsys.readouterr().out
+    titles = ["template:", "correlation:", "missing wedge:", "tracing:", "compute:"]
+    positions = [out.index(f"\n{t}\n") for t in titles]
+    assert positions == sorted(positions)
 
 
 def _mask_mrc(path, data):
@@ -427,23 +452,23 @@ def test_correlate_requires_template_or_species(tmp_path):
 
 
 def test_run_microtubule_preset_with_defaults(tmp_path, capsys):
-    # 60 A voxels make the microtubule preset fit the small synthetic volume.
+    # 6 nm voxels make the microtubule preset fit the small synthetic volume.
     _tube_mrc(tmp_path / "tomo.mrc", voxel_size=60.0)
     args = [
         "run", str(tmp_path / "tomo.mrc"), "--species", "microtubule",
         "--wedge", "none", "--angular-sampling", "15", "--device", "-1",
         "--amira",
-        "--min-length", "1000",  # the preset's 3600 A exceeds the 2880 A tube
+        "--min-length", "100",  # the preset's 360 nm exceeds the 288 nm tube
     ]  # fmt: skip
     assert main(args) == 0
     err = capsys.readouterr().err
     assert (
-        "microtubule preset (Angstrom): length 1500, outer radius 140, "
-        "mask radius 190, inner radius 86" in err
+        "microtubule preset (nm): length 150, outer radius 14, "
+        "mask radius 19, inner radius 8.6" in err
     )
     trace_preset = (
-        "microtubule preset (Angstrom): cone length 1500, cone angle 20, "
-        "min step 0.1, min distance 250\n"  # min length overridden
+        "microtubule preset (nm): cone length 150, cone angle 20, "
+        "min step 0.1, min distance 25\n"  # min length overridden
     )
     assert trace_preset in err
     assert "--min-seed not given" in err
@@ -458,8 +483,7 @@ def test_run_microtubule_preset_with_defaults(tmp_path, capsys):
     assert pts["rlnHelicalTubeID"].nunique() == len(graph.edges)
 
 
-def test_run_on_nm_am_input_keeps_explicit_lengths_in_nm(tmp_path):
-    # run traces in the input's units, not the Angstrom of the MRC it writes.
+def test_run_on_nm_am_input(tmp_path):
     vol = _tube_mrc(tmp_path / "ref.mrc")
     bbox = (0, 47.0, 0, 39.0, 0, 31.0)  # 1 nm voxels
     write_lattice(tmp_path / "tomo.am", AmiraLattice(vol, bbox, "nm"))
@@ -474,6 +498,115 @@ def test_run_on_nm_am_input_keeps_explicit_lengths_in_nm(tmp_path):
     assert optics["rlnImagePixelSize"].tolist() == [10.0]  # 1 nm in Angstrom
     assert len(pts) > 0
     assert np.ptp(pts["rlnCoordinateX"]) > 20  # a long line along x, in voxels
+
+
+# --- pixel size: header checks and --angpix ------------------------------------
+
+
+def _header(path):
+    import mrcfile
+
+    with mrcfile.open(path) as mrc:
+        return float(mrc.voxel_size.x), float(mrc.header.origin.x), int(mrc.header.mode)
+
+
+def _run_args(src, *extra):
+    return [
+        "run", str(src), "--wedge", "none", "--device", "-1",
+        "--length", "16", "--outer-radius", "4", "--inner-radius", "2",
+        "--mask-radius", "6", "--angular-sampling", "15",
+        "--cone-length", "8", "--min-distance", "6", *extra,
+    ]  # fmt: skip
+
+
+def test_angpix_corrects_a_mislabeled_header(tmp_path, capsys):
+    import mrcfile
+
+    # True pixel size 10 A, header 10x too large (like the Amira tutorial data).
+    _tube_mrc(tmp_path / "tomo.mrc", voxel_size=100.0)
+    with mrcfile.open(tmp_path / "tomo.mrc", mode="r+") as mrc:
+        mrc.header.origin = (500.0, 0.0, 0.0)  # voxel 0 at x = 5 voxels
+    with pytest.raises(SystemExit, match="shorter than one voxel"):
+        main(_run_args(tmp_path / "tomo.mrc"))
+    err = capsys.readouterr().err
+    # Without --angpix the lengths are too short at 100 A: warnings, then the
+    # tracer refuses the 8 nm cone.
+    assert "warning: --outer-radius 4 nm is 0.4 voxels at 100 A per voxel" in err
+    assert "warning: --cone-length 8 nm is 0.8 voxels" in err
+    assert "pixel size 100 A (header)" in err
+
+    assert main(_run_args(tmp_path / "tomo.mrc", "--angpix", "10", "--amira")) == 0
+    err = capsys.readouterr().err
+    assert "pixel size 10 A (--angpix)" in err and "warning" not in err
+    # Every output carries the corrected pixel size; the origin stays at 5 voxels.
+    for name, mode in (
+        ("CorrelationField", 6),  # byte-scale CC as uint16
+        ("OrientationField", 6),
+        ("CorrelationLines", 6),
+    ):
+        assert _header(tmp_path / f"tomo.{name}.mrc") == (10.0, 50.0, mode)
+        assert mrcfile.validate(str(tmp_path / f"tomo.{name}.mrc"))
+    optics, pts = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    assert optics["rlnImagePixelSize"].tolist() == [10.0]
+    assert np.ptp(pts["rlnCoordinateX"]) > 20
+    graph = read_spatial_graph(tmp_path / "tomo.CorrelationLines.am")
+    assert graph.units == "nm"
+    # Tracing the written fields needs no override: their headers are right.
+    assert main(["trace", "--correlation", str(tmp_path / "tomo.CorrelationField.mrc"),
+                 "--orientation", str(tmp_path / "tomo.OrientationField.mrc"),
+                 "-o", str(tmp_path / "again"), "--min-seed", "150",
+                 "--min-continuation", "100", "--cone-length", "8"]) == 0  # fmt: skip
+    assert _read_star(tmp_path / "again.CorrelationLines.star")[0][
+        "rlnImagePixelSize"
+    ].tolist() == [10.0]
+
+
+def test_float_cc_header_is_mode_2(tmp_path):
+    _tube_mrc(tmp_path / "tomo.mrc")
+    assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--float")) == 0
+    assert _header(tmp_path / "out.CorrelationField.mrc") == (10.0, 0.0, 2)
+
+
+def test_missing_or_default_pixel_size(tmp_path, capsys):
+    _tube_mrc(tmp_path / "none.mrc", voxel_size=None)
+    with pytest.raises(SystemExit, match="no pixel size in its header; pass --angpix"):
+        main(_correlate_args(tmp_path, tmp_path / "none.mrc"))
+    assert main(_correlate_args(tmp_path, tmp_path / "none.mrc", "--angpix", "10")) == 0
+    assert _header(tmp_path / "out.CorrelationField.mrc")[0] == 10.0
+    capsys.readouterr()
+    _tube_mrc(tmp_path / "one.mrc", voxel_size=1.0)
+    main(_correlate_args(tmp_path, tmp_path / "one.mrc", "--length", "1.6",
+                         "--outer-radius", "0.4", "--inner-radius", "0.2",
+                         "--mask-radius", "0.6"))  # fmt: skip
+    assert "pixel size of exactly 1 Angstrom" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="--angpix must be positive"):
+        main(_correlate_args(tmp_path, tmp_path / "one.mrc", "--angpix", "0"))
+
+
+def test_template_wider_than_the_thinnest_axis_is_an_error(tmp_path):
+    _tube_mrc(tmp_path / "tomo.mrc")  # (z, y, x) = (32, 40, 48), 1 nm voxels
+    for radius in ("--outer-radius", "--mask-radius"):
+        with pytest.raises(
+            SystemExit,
+            match=f"{radius} 17 nm gives a 34-voxel diameter, wider "
+            r"than the volume's smallest axis \(z: 32 voxels",
+        ):
+            main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", radius, "17"))
+    # Radii that fit, but a template box (length 40 nm, mask radius 6 nm:
+    # 2 * ceil(hypot(20, 6)) + 3 = 45 voxels) that does not.
+    with pytest.raises(SystemExit, match=r"needs a 45-voxel box .*\(z: 32 voxels"):
+        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--length", "40"))
+
+
+def test_am_with_unknown_units_needs_angpix(tmp_path):
+    vol = _tube_mrc(tmp_path / "ref.mrc")
+    bbox = (0, 47.0, 0, 39.0, 0, 31.0)
+    write_lattice(tmp_path / "tomo.am", AmiraLattice(vol, bbox, None))
+    with pytest.raises(SystemExit, match="unknown length unit None; pass --angpix"):
+        main(_run_args(tmp_path / "tomo.am"))
+    assert main(_run_args(tmp_path / "tomo.am", "--angpix", "10")) == 0
+    optics, _ = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    assert optics["rlnImagePixelSize"].tolist() == [10.0]
 
 
 class _Stream:
