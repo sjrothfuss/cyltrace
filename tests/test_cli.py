@@ -222,10 +222,18 @@ def test_correlate_wedge_and_float_output(tmp_path):
     assert cc.dtype == np.float32 and cc.max() <= 1.0
 
 
+def test_correlate_reads_byte_mrcs_without_a_sign_option(tmp_path, capsys):
+    _tube_mrc(tmp_path / "bytes.mrc", dtype=np.int8)  # mode 0, values 0/100
+    assert main(_correlate_args(tmp_path, tmp_path / "bytes.mrc")) == 0
+    assert (
+        "bytes.mrc: byte MRC, read as unsigned (header minimum/maximum)"
+        in capsys.readouterr().err
+    )
+    with pytest.raises(SystemExit):  # the option is gone
+        main(_correlate_args(tmp_path, tmp_path / "bytes.mrc", "--mrc-bytes", "signed"))
+
+
 def test_correlate_argument_errors(tmp_path):
-    _tube_mrc(tmp_path / "bytes.mrc", dtype=np.int8)
-    with pytest.raises(SystemExit, match="mrc-bytes"):
-        main(_correlate_args(tmp_path, tmp_path / "bytes.mrc"))
     _tube_mrc(tmp_path / "tomo.mrc")
     with pytest.raises(SystemExit, match="tilt-angles"):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
@@ -283,21 +291,18 @@ def test_correlate_mask_errors(tmp_path):
     with pytest.raises(SystemExit, match="mask shape"):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                              str(tmp_path / "small.mrc")))  # fmt: skip
-    # Byte masks: 0/1 reads the same signed or unsigned; 0/255 does not.
-    # (mrcfile writes uint8 as mode 6, so write int8 to get mode 0.)
+    # Byte masks exclude nonzero voxels, so 0/255 works whichever way its sign
+    # is read (as signed it is 0/-1). mrcfile writes int8 as mode 0.
     byte_mask = np.zeros(vol.shape, np.int8)
     byte_mask[:, :, 30:] = -1  # 255 read unsigned
     _mask_mrc(tmp_path / "bytes.mrc", byte_mask)
-    with pytest.raises(SystemExit, match="mrc-bytes"):
-        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
-                             str(tmp_path / "bytes.mrc")))  # fmt: skip
     from cyltrace.io.mrc import read_mrc_lattice as read_lattice
 
     cc_path = tmp_path / "out.CorrelationField.mrc"
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
-                                str(tmp_path / "bytes.mrc"), "--mrc-bytes",
-                                "unsigned")) == 0  # fmt: skip
+                                str(tmp_path / "bytes.mrc"))) == 0  # fmt: skip
     assert not read_lattice(cc_path).data[:, :, 30:].any()
+    assert read_lattice(cc_path).data[16, 20, 20] > 0
     _mask_mrc(tmp_path / "binary.mrc", (byte_mask != 0).astype(np.int8))
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                                 str(tmp_path / "binary.mrc"))) == 0  # fmt: skip

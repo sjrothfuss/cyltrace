@@ -26,7 +26,12 @@ from cyltrace.io.amira import (
     write_lattice,
     write_spatial_graph,
 )
-from cyltrace.io.mrc import ANGSTROM_PER_UNIT, read_mrc_lattice, write_mrc_lattice
+from cyltrace.io.mrc import (
+    ANGSTROM_PER_UNIT,
+    detect_byte_sign,
+    read_mrc_lattice,
+    write_mrc_lattice,
+)
 from cyltrace.io.star import write_lines_star
 from cyltrace.presets import SPECIES_PRESETS
 from cyltrace.trace import (
@@ -69,7 +74,6 @@ def _add_correlate_parser(sub) -> None:
     _add_prefix_arg(p)
     _add_species_arg(p)
     _add_angpix_arg(p, "the input's")
-    _add_mrc_bytes_arg(p)
     _add_float_arg(p)
     _add_amira_arg(p, "the correlation and orientation fields")
     _add_correlate_args(p)
@@ -101,15 +105,6 @@ def _add_angpix_arg(p, whose: str) -> None:
         metavar="ANGSTROM",
         help=f"Pixel size in Angstrom, replacing {whose} header value (for a "
         "missing or wrong one); the outputs' headers get it",
-    )
-
-
-def _add_mrc_bytes_arg(p) -> None:
-    p.add_argument(
-        "--mrc-bytes",
-        choices=["signed", "unsigned"],
-        help="How to read mode-0 MRC data (required for byte MRCs: the "
-        "standard says signed, IMOD and Amira write unsigned)",
     )
 
 
@@ -194,7 +189,8 @@ def _add_correlate_args(p) -> None:
         "--mask",
         metavar="MRC",
         help="Binary exclusion mask (e.g. 0/1), same shape as the input: CC "
-        "is 0 where the mask is set, i.e. above the middle of its value range. "
+        "is 0 where the mask is set, i.e. above the middle of its value range "
+        "(nonzero for byte masks). "
         "Label maps with several values are not supported: binarize them "
         "first. Entirely masked tiles are skipped, and the computation is "
         "cropped to the unmasked region where that is cheaper",
@@ -258,7 +254,6 @@ def _add_wedge_parser(sub) -> None:
     p.add_argument(
         "-o", "--output", help="Write the tilt angles (or the range) as a .tlt"
     )
-    _add_mrc_bytes_arg(p)
     p.add_argument(
         "--band",
         type=float,
@@ -279,7 +274,7 @@ def _add_wedge_parser(sub) -> None:
 
 def _run_wedge(args) -> int:
     start = time.time()
-    with _mapped_volume(args.input, args.mrc_bytes) as volume:
+    with _mapped_volume(args.input) as volume:
         est = _estimate(volume, args.tile_size, args.band, _devices(args.device)[0])
 
     lo, hi = est.tilt_range
@@ -308,7 +303,7 @@ def _run_wedge(args) -> int:
 
 
 @contextlib.contextmanager
-def _mapped_volume(path: str, mrc_bytes: str | None):
+def _mapped_volume(path: str):
     """Tomogram as an array-like; MRCs are memory-mapped, not read whole."""
     if Path(path).suffix.lower() == ".am":
         yield read_lattice(path).data
@@ -320,10 +315,19 @@ def _mapped_volume(path: str, mrc_bytes: str | None):
         if volume is None or volume.ndim != 3:
             raise SystemExit(f"error: {path} is not a 3-D volume")
         if volume.dtype.itemsize == 1:
-            if mrc_bytes is None:
-                raise SystemExit("error: byte MRC; pass --mrc-bytes signed or unsigned")
-            volume = volume.view(np.uint8 if mrc_bytes == "unsigned" else np.int8)
+            sign = _byte_sign(path, mrc.header, volume)
+            volume = volume.view(np.uint8 if sign == "unsigned" else np.int8)
         yield volume
+
+
+def _byte_sign(path: str, header, data) -> str:
+    """``detect_byte_sign``, logged (as a warning if it had to guess)."""
+    sign, reason, guessed = detect_byte_sign(header, data)
+    print(
+        f"{'warning: ' if guessed else ''}{path}: byte MRC, read as {sign} ({reason})",
+        file=sys.stderr,
+    )
+    return sign
 
 
 _NO_WEDGE_HINT = (
@@ -347,12 +351,19 @@ def _estimate(volume, tile_size=512, band=None, device="cpu", hint=""):
         raise SystemExit(f"error: {err}{hint}") from None
 
 
-def _read_volume(path: str, mrc_bytes: str | None) -> AmiraLattice:
-    """Read a tomogram as an AmiraLattice (MRC voxel size in Angstrom)."""
+def _read_volume(path: str) -> AmiraLattice:
+    """Read a tomogram as an AmiraLattice (MRC voxel size in Angstrom); the
+    sign of byte MRCs is detected and logged."""
     if Path(path).suffix.lower() == ".am":
         return read_lattice(path)
+    import mrcfile
+
+    sign = None
+    with mrcfile.mmap(path, permissive=True) as mrc:
+        if mrc.data is not None and mrc.data.dtype.itemsize == 1:
+            sign = _byte_sign(path, mrc.header, mrc.data)
     try:
-        return read_mrc_lattice(path, mrc_bytes)
+        return read_mrc_lattice(path, sign)
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
 
@@ -458,8 +469,9 @@ def _check_template_fits(template: CylinderTemplate, nm_per_voxel: float, shape)
         )
 
 
-def _read_exclusion_mask(path: str, shape, mrc_bytes: str | None) -> np.ndarray:
-    """Boolean exclusion mask: True above the middle of the mask's value range."""
+def _read_exclusion_mask(path: str, shape) -> np.ndarray:
+    """Boolean exclusion mask: True above the middle of the mask's value range,
+    or, for byte masks (whose sign MRC leaves open), True where nonzero."""
     import mrcfile
 
     with mrcfile.open(path, permissive=True) as mrc:
@@ -472,17 +484,9 @@ def _read_exclusion_mask(path: str, shape, mrc_bytes: str | None) -> np.ndarray:
             "(z, y, x)"
         )
     if data.dtype.itemsize == 1:
-        if mrc_bytes is not None:
-            data = data.view(np.uint8 if mrc_bytes == "unsigned" else np.int8)
-        elif not np.isin(data.view(np.uint8), (0, 1)).all():
-            # 0/1 reads the same either way; 0/255 read as signed is 0/-1, which
-            # would invert the mask.
-            raise SystemExit(
-                "error: byte mask with values other than 0 and 1; pass "
-                "--mrc-bytes signed or --mrc-bytes unsigned"
-            )
-        else:
-            data = data.view(np.uint8)
+        # 0/255 read as signed is 0/-1, which the middle-of-range rule would
+        # invert; nonzero is the same either way.
+        return data != 0
     if not np.isfinite(data).all():
         raise SystemExit(f"error: mask {path} contains non-finite values")
     lo, hi = float(data.min()), float(data.max())
@@ -525,7 +529,7 @@ def _correlate_wedge(args, volume, device: str) -> MissingWedge | None:
             )
         start = time.time()
         if args.estimate_from:
-            with _mapped_volume(args.estimate_from, args.mrc_bytes) as source:
+            with _mapped_volume(args.estimate_from) as source:
                 est = _estimate(source, device=device, hint=_NO_WEDGE_HINT)
         else:
             est = _estimate(volume, device=device, hint=_NO_WEDGE_HINT)
@@ -571,7 +575,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         The correlation and orientation-code lattices, in nm (``run`` traces
         them directly).
     """
-    image = _in_nm(_read_volume(args.input, args.mrc_bytes), args.input, args.angpix)
+    image = _in_nm(_read_volume(args.input), args.input, args.angpix)
     voxel = image.voxel_size
     if args.output_prefix is None:
         args.output_prefix = str(Path(args.input).with_suffix(""))
@@ -601,7 +605,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
     devices = _devices(args.device)
     exclude = None
     if args.mask:
-        exclude = _read_exclusion_mask(args.mask, image.data.shape, args.mrc_bytes)
+        exclude = _read_exclusion_mask(args.mask, image.data.shape)
         print(
             f"Mask {args.mask}: {exclude.mean():.1%} of voxels excluded",
             file=sys.stderr,
@@ -765,7 +769,6 @@ def _add_run_parser(sub) -> None:
     _add_prefix_arg(p)
     _add_species_arg(p)
     _add_angpix_arg(p, "the input's")
-    _add_mrc_bytes_arg(p)
     _add_float_arg(p)
     _add_amira_arg(p, "the fields and the traced lines")
     _add_correlate_args(p)
@@ -784,16 +787,20 @@ def _read_field(path: str) -> AmiraLattice:
     """Read a correlation or orientation field, ``.am`` or MRC by extension."""
     if Path(path).suffix.lower() == ".am":
         return read_lattice(path)
+    import mrcfile
+
+    with mrcfile.open(path, permissive=True, header_only=True) as mrc:
+        if int(mrc.header.mode) == 0:
+            # A guessed sign would wreck a byte-scale field (0-255 is unsigned).
+            raise SystemExit(
+                f"error: {path} is a byte MRC; cyltrace writes 16-bit fields, "
+                "so convert it to 16-bit first"
+            )
     try:
         lattice = read_mrc_lattice(path)
         lattice.data = np.require(lattice.data, requirements="W")  # torch wants this
         return lattice
     except ValueError as err:
-        if "byte MRC" in str(err):
-            raise SystemExit(
-                f"error: {path} is a byte MRC; cyltrace writes 16-bit fields, "
-                "so convert it to 16-bit first"
-            ) from None
         raise SystemExit(f"error: {err}") from None
 
 

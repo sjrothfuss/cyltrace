@@ -54,7 +54,7 @@ Defaults shared by the commands:
 ## Missing wedge: `cyltrace wedge`
 
 ```bash
-cyltrace wedge tomo_bin2.rec --mrc-bytes signed -o tomo_est.tlt
+cyltrace wedge tomo_bin2.rec -o tomo_est.tlt
 ```
 
 measures the tilt axis, its elevation (IMOD `XAXISTILT`), the tilt range and,
@@ -68,7 +68,7 @@ does the same by default, optionally on another tomogram
 ## Step 1: `cyltrace correlate`
 
 ```bash
-cyltrace correlate tomo.rec --mrc-bytes signed \
+cyltrace correlate tomo.rec \
     --length 150 --outer-radius 14 --inner-radius 8.6 --mask-radius 19 \
     --contrast dark --tilt-angles tomo_fid.tlt --tilt-axis y
 ```
@@ -93,13 +93,16 @@ it, is an error. Main options:
 - `--angular-sampling DEG` (default 5) and `--min-angle-to-z DEG` (skip axes
   near z: faster, and such filaments are mostly lost in the missing wedge).
 - `--mask MASK.mrc`: binary exclusion mask (e.g. 0/1), same shape as the
-  input; CC is 0 where it is set (above the middle of its value range).
+  input; CC is 0 where it is set (above the middle of its value range;
+  nonzero for byte masks, whose sign does not matter).
   Binarize label maps first. Fully masked regions are skipped; other voxels
   get the same CC as without a mask.
 - `--min-std`: CC = 0 where the input's standard deviation under the mask
   cylinder is below it, in the input's intensity units (default 1e-5).
-- `--mrc-bytes signed|unsigned`: required for byte (mode 0) MRCs and byte
-  masks other than 0/1.
+- Byte (mode 0) MRCs are read as signed or unsigned the way IMOD reads them:
+  IMOD's header flag if present (IMOD 4.8.24 and later writes signed bytes),
+  otherwise signed only if the header minimum is negative. The log says which
+  reading was used and why, with a warning when the header gives no clue.
 - Large volumes are tiled to fit GPU memory (`--tile-size` to override);
   results do not depend on tiling.
 

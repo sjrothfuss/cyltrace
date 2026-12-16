@@ -17,6 +17,49 @@ ANGSTROM_PER_UNIT = {
     "angstrom": 1.0, "a": 1.0, "å": 1.0, "nm": 10.0, "um": 1e4, "µm": 1e4,
 }  # fmt: skip
 
+#: IMOD's header stamp (bytes 152-155) and its "bytes are signed" flag (bit 1
+#: of the int32 at bytes 156-159). IMOD >= 4.8.24 writes signed bytes so marked.
+IMOD_STAMP = 1146047817
+IMOD_FLAG_SIGNED_BYTES = 1
+
+
+def detect_byte_sign(header, data) -> tuple[str, str, bool]:
+    """How to read mode-0 (byte) data, which MRC leaves ambiguous, as IMOD does.
+
+    1. A file with IMOD's stamp: its "signed bytes" flag decides.
+    2. Otherwise signed if the header minimum is negative, else unsigned. If
+       the header has no minimum/maximum (dmax < dmin) and the data hold
+       bytes above 127 as unsigned, this is a guess (IMOD makes the same
+       one); with all bytes at most 127 both readings agree.
+
+    Checked against IMOD 4.11 (``clip stats``) on each case.
+
+    Args:
+        header: The file's mrcfile header.
+        data: The file's byte data (any 1-byte dtype); read only when the
+            header has no minimum/maximum.
+
+    Returns:
+        ``(sign, reason, guessed)``: ``"signed"`` or ``"unsigned"``, a short
+        reason for logs, and whether it is a guess.
+    """
+    order = header.dtype["nx"].byteorder
+    words = np.frombuffer(header.tobytes()[152:160], np.dtype("i4").newbyteorder(order))
+    if words[0] == IMOD_STAMP:
+        signed = bool(words[1] & IMOD_FLAG_SIGNED_BYTES)
+        return ("signed" if signed else "unsigned"), "IMOD header flag", False
+    dmin, dmax = float(header.dmin), float(header.dmax)
+    sign = "signed" if dmin < 0 else "unsigned"
+    if dmin <= dmax:
+        return sign, "header minimum/maximum", False
+    if int(np.asarray(data).view(np.uint8).max()) <= 127:
+        return sign, "all values below 128: either reading is the same", False
+    return (
+        sign,
+        "guessed as IMOD does: no IMOD stamp and no minimum/maximum in the header",
+        True,
+    )
+
 
 def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLattice:
     """Read a 3-D MRC as a lattice in Angstrom.
@@ -24,7 +67,8 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
     Args:
         path: ``.mrc``/``.rec`` file; data shape ``(z, y, x)``.
         byte_sign: ``"signed"`` or ``"unsigned"``, how to read mode-0 (byte)
-            data, which MRC leaves ambiguous. Required for byte files.
+            data, which MRC leaves ambiguous; ``None`` detects it with
+            ``detect_byte_sign`` (warning if that has to guess).
 
     Returns:
         Lattice with ``bounding_box`` from the header origin and voxel size
@@ -32,12 +76,16 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
         without a voxel size gives voxel size 0: callers must supply one.
 
     Raises:
-        ValueError: Not 3-D, or byte data without ``byte_sign``.
+        ValueError: Not 3-D.
     """
     import mrcfile
 
     with mrcfile.open(path, permissive=True) as mrc:
         data = np.asarray(mrc.data)
+        if data.dtype.itemsize == 1 and byte_sign is None:
+            byte_sign, reason, guessed = detect_byte_sign(mrc.header, data)
+            if guessed:
+                warnings.warn(f"{path}: byte data read as {byte_sign} ({reason})")
         voxel = np.array([mrc.voxel_size.x, mrc.voxel_size.y, mrc.voxel_size.z])
         origin = np.array(
             [mrc.header.origin.x, mrc.header.origin.y, mrc.header.origin.z]
@@ -45,10 +93,6 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
     if data.ndim != 3:
         raise ValueError(f"{path} is not a 3-D volume")
     if data.dtype.itemsize == 1:
-        if byte_sign is None:
-            raise ValueError(
-                "byte MRC; pass --mrc-bytes signed or --mrc-bytes unsigned"
-            )
         data = data.view(np.uint8 if byte_sign == "unsigned" else np.int8)
     voxel = np.maximum(voxel, 0)
     nz, ny, nx = data.shape

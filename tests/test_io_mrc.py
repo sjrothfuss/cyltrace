@@ -54,13 +54,57 @@ def test_write_errors(tmp_path):
         write_mrc_lattice(tmp_path / "a.mrc", flat)
 
 
-def test_read_byte_mrc_needs_sign(tmp_path):
+def _byte_mrc(path, values, stamp_flags=None, stats="file"):
+    """Mode-0 MRC holding ``values`` (as unsigned bytes). ``stamp_flags``: None
+    for no IMOD stamp, else the imodFlags to write with one. ``stats``:
+    "file" (as mrcfile computes them, from the signed reading), "unsigned"
+    (0-255 range) or None (not set: dmax < dmin)."""
+    import struct
+
     import mrcfile
 
-    with mrcfile.new(tmp_path / "b.mrc") as mrc:
-        mrc.set_data(np.full((3, 3, 3), -56, dtype=np.int8))
+    raw = np.asarray(values, np.uint8).reshape(1, 1, -1).repeat(2, 0).repeat(2, 1)
+    with mrcfile.new(path, overwrite=True) as mrc:
+        mrc.set_data(raw.view(np.int8))  # int8 is written as mode 0
         mrc.voxel_size = 1.0
-    with pytest.raises(ValueError, match="mrc-bytes"):
-        read_mrc_lattice(tmp_path / "b.mrc")
-    assert read_mrc_lattice(tmp_path / "b.mrc", "unsigned").data.dtype == np.uint8
-    assert read_mrc_lattice(tmp_path / "b.mrc", "signed").data.dtype == np.int8
+        if stats == "unsigned":
+            mrc.header.dmin, mrc.header.dmax = raw.min(), raw.max()
+        elif stats is None:
+            mrc.header.dmin, mrc.header.dmax = 0, -1
+    if stamp_flags is not None:
+        with open(path, "r+b") as f:  # mrcfile writes little-endian here
+            f.seek(152)
+            f.write(struct.pack("<ii", 1146047817, stamp_flags))
+    return raw
+
+
+@pytest.mark.parametrize(
+    "values, stamp_flags, stats, sign, reason",
+    [
+        ([0, 100, 200], 1, "file", "signed", "IMOD header flag"),
+        ([0, 100, 200], 0, "file", "unsigned", "IMOD header flag"),
+        ([0, 100, 200], None, "file", "signed", "header minimum/maximum"),
+        ([0, 100, 200], None, "unsigned", "unsigned", "header minimum/maximum"),
+        ([0, 100, 127], None, None, "unsigned", "all values below 128"),
+    ],
+)
+def test_byte_sign_follows_imod(tmp_path, values, stamp_flags, stats, sign, reason):
+    import mrcfile
+
+    from cyltrace.io.mrc import detect_byte_sign
+
+    raw = _byte_mrc(tmp_path / "b.mrc", values, stamp_flags, stats)
+    with mrcfile.open(tmp_path / "b.mrc", permissive=True) as mrc:
+        found, why, guessed = detect_byte_sign(mrc.header, mrc.data)
+    assert (found, guessed) == (sign, False) and why.startswith(reason)
+    data = read_mrc_lattice(tmp_path / "b.mrc").data
+    assert data.dtype == (np.int8 if sign == "signed" else np.uint8)
+    np.testing.assert_array_equal(data, raw.view(data.dtype))
+
+
+def test_byte_sign_guess_warns_and_explicit_sign_overrides(tmp_path):
+    _byte_mrc(tmp_path / "b.mrc", [0, 100, 200], stats=None)
+    with pytest.warns(UserWarning, match="read as unsigned .guessed as IMOD does"):
+        assert read_mrc_lattice(tmp_path / "b.mrc").data.dtype == np.uint8
+    _byte_mrc(tmp_path / "s.mrc", [0, 100, 200], stamp_flags=1)
+    assert read_mrc_lattice(tmp_path / "s.mrc", "unsigned").data.max() == 200
