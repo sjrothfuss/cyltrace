@@ -75,15 +75,16 @@ cyltrace correlate tomo.rec \
 ```
 
 writes `tomo_CorrelationField.mrc` (byte scale, 255 × CC, stored as 16-bit
-because MRC has no unsigned byte; `--float` for CC in [-1, 1]) and
+because MRC has no unsigned byte) and
 `tomo_OrientationField.mrc` (Amira orientation codes, 16-bit). Lengths are
 in nm. The template must fit the volume: an outer or mask cylinder diameter
 wider than the smallest axis (often z), or a template box (about
 2·√((length/2)² + mask radius²) voxels, needed in any orientation) larger than
 it, is an error. Main options:
 
-- `--contrast bright|dark` (default bright on dark; raw tomograms are
-  usually dark); `--inner-radius` 0 gives a solid cylinder.
+- `--contrast bright|dark` (default bright on dark, as in segmentations; raw
+  tomograms are usually dark); `--inner-radius` 0 gives a solid cylinder.
+- `--help` lists rarely needed options under *advanced*.
 - `--wedge none|solid|slices|estimate`: no correction; Amira's solid wedge
   (`--tilt-range MIN MAX` or `--tilt-angles`); one Fourier plane per tilt
   (`--tilt-angles`: IMOD `.tlt` preferred, as it includes the alignment angle
@@ -122,7 +123,7 @@ cyltrace trace \
 writes the lines as `tomo_CorrelationLines.star` and
 `tomo_CorrelationLines.mrc` (below). The
 options follow Amira's *Trace Correlation Lines* ports: `--min-seed`,
-`--min-continuation` (on the field's scale: 255 × CC unless `--float`),
+`--min-continuation` (on the field's scale: 255 × CC),
 `--cone-length`, `--cone-angle` (full angle, default 37°), `--min-step`
 (a fraction of the cone length, default 0.1; Amira's port is a percentage),
 `--direction-coefficient` (default 0.3), `--min-distance` and `--min-length`.

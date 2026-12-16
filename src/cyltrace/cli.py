@@ -64,20 +64,22 @@ def _add_correlate_parser(sub) -> None:
         description=(
             "Correlate a tomogram with a solid or hollow cylinder at all "
             "half-sphere orientations and write <prefix>_CorrelationField.mrc "
-            "and <prefix>_OrientationField.mrc (Amira's orientation codes; "
-            "with --amira also the Amira-compatible .am versions). "
-            "Lengths are in nm, converted to voxels with the input's pixel size "
-            "(from its header, or --angpix)."
+            "(255 x CC) and <prefix>_OrientationField.mrc (Amira's orientation "
+            "codes). Lengths are in nm, converted to voxels with the input's "
+            "pixel size (from its header, or --angpix)."
         ),
     )
     p.add_argument("input", help="Tomogram, .am or .mrc")
     _add_prefix_arg(p)
     _add_species_arg(p)
     _add_angpix_arg(p, "the input's")
-    _add_float_arg(p)
-    _add_amira_arg(p, "the correlation and orientation fields")
-    _add_correlate_args(p)
-    _add_compute_args(p)
+    _add_correlate_options(p)
+    _add_device_arg(p)
+    _add_template_args(p)
+    _add_wedge_args(p)
+    advanced = _add_advanced_group(p)
+    _add_amira_arg(advanced, "the correlation and orientation fields")
+    _add_correlate_advanced(advanced)
     p.set_defaults(func=_run_correlate)
 
 
@@ -108,14 +110,6 @@ def _add_angpix_arg(p, whose: str) -> None:
     )
 
 
-def _add_float_arg(p) -> None:
-    p.add_argument(
-        "--float",
-        action="store_true",
-        help="Write float CC in [-1, 1] instead of Amira's byte scale (255 x CC)",
-    )
-
-
 def _add_amira_arg(p, what: str) -> None:
     p.add_argument(
         "--amira",
@@ -132,60 +126,25 @@ def _add_device_arg(p) -> None:
     )
 
 
-def _add_compute_args(p, tile_size: bool = True) -> None:
-    g = p.add_argument_group("compute")
-    _add_device_arg(g)
-    if tile_size:
-        g.add_argument(
-            "--tile-size",
-            type=int,
-            help="Process in cubic tiles of this many voxels to bound GPU memory "
-            "(default: from free GPU memory; untiled on the CPU)",
-        )
+def _add_advanced_group(p):
+    return p.add_argument_group("advanced", "Rarely needed.")
 
 
-def _add_correlate_args(p) -> None:
-    """Template, correlation and wedge option groups (shared by correlate and
-    run)."""
-    g = p.add_argument_group("template", "Cylinder geometry, nm.")
-    preset = " (required unless --species)"
-    g.add_argument("--length", type=float, help="Cylinder length" + preset)
-    g.add_argument("--outer-radius", type=float, help="Outer cylinder radius" + preset)
-    g.add_argument(
-        "--inner-radius",
-        type=float,
-        help="Inner radius (hollow cylinder); default 0 (solid) or the preset",
-    )
-    g.add_argument("--mask-radius", type=float, help="Mask cylinder radius" + preset)
-    g.add_argument(
+_PRESET_NOTE = (
+    "All optional with --species, which sets them; any given overrides the preset."
+)
+
+
+def _add_correlate_options(p) -> None:
+    """Top-level correlate options (shared by correlate and run)."""
+    p.add_argument(
         "--contrast",
         choices=["bright", "dark"],
         default="bright",
-        help="bright on dark (default) or dark on bright",
+        help="bright on dark (default; use for segmentations) or dark on bright "
+        "(e.g. raw tomograms)",
     )
-
-    g = p.add_argument_group("correlation")
-    g.add_argument(
-        "--angular-sampling",
-        type=float,
-        default=5.0,
-        help="Orientation step, degrees (default 5)",
-    )
-    g.add_argument(
-        "--min-angle-to-z",
-        type=float,
-        default=0.0,
-        help="Skip orientations within this angle of z, degrees (default 0)",
-    )
-    g.add_argument(
-        "--min-std",
-        type=float,
-        default=1e-5,
-        help="CC = 0 where the input's standard deviation under the mask "
-        "cylinder is below this, in the input's intensity units, e.g. to skip "
-        "empty regions of a segmentation (default 1e-5)",
-    )
-    g.add_argument(
+    p.add_argument(
         "--mask",
         metavar="MRC",
         help="Binary exclusion mask (e.g. 0/1), same shape as the input: CC "
@@ -196,6 +155,23 @@ def _add_correlate_args(p) -> None:
         "cropped to the unmasked region where that is cheaper",
     )
 
+
+def _add_template_args(p) -> None:
+    """Template option group (shared by correlate and run)."""
+    g = p.add_argument_group("template", f"Cylinder geometry, nm. {_PRESET_NOTE}")
+    preset = " (required without --species)"
+    g.add_argument("--length", type=float, help="Cylinder length" + preset)
+    g.add_argument("--outer-radius", type=float, help="Outer cylinder radius" + preset)
+    g.add_argument(
+        "--inner-radius",
+        type=float,
+        help="Inner radius (hollow cylinder); default 0 (solid) or the preset",
+    )
+    g.add_argument("--mask-radius", type=float, help="Mask cylinder radius" + preset)
+
+
+def _add_wedge_args(p) -> None:
+    """Missing-wedge option group (shared by correlate and run)."""
     g = p.add_argument_group("missing wedge")
     g.add_argument(
         "--wedge",
@@ -239,6 +215,36 @@ def _add_correlate_args(p) -> None:
     )
 
 
+def _add_correlate_advanced(g) -> None:
+    """Advanced correlate options (shared by correlate and run)."""
+    g.add_argument(
+        "--angular-sampling",
+        type=float,
+        default=5.0,
+        help="Orientation step, degrees (default 5)",
+    )
+    g.add_argument(
+        "--min-angle-to-z",
+        type=float,
+        default=0.0,
+        help="Skip orientations within this angle of z, degrees (default 0)",
+    )
+    g.add_argument(
+        "--min-std",
+        type=float,
+        default=1e-5,
+        help="CC = 0 where the input's standard deviation under the mask "
+        "cylinder is below this, in the input's intensity units, e.g. to skip "
+        "empty regions of a segmentation (default 1e-5)",
+    )
+    g.add_argument(
+        "--tile-size",
+        type=int,
+        help="Process in cubic tiles of this many voxels to bound GPU memory "
+        "(default: from free GPU memory; untiled on the CPU)",
+    )
+
+
 def _add_wedge_parser(sub) -> None:
     p = sub.add_parser(
         "wedge",
@@ -254,15 +260,15 @@ def _add_wedge_parser(sub) -> None:
     p.add_argument(
         "-o", "--output", help="Write the tilt angles (or the range) as a .tlt"
     )
-    p.add_argument(
+    _add_device_arg(p)
+    g = _add_advanced_group(p)
+    g.add_argument(
         "--band",
         type=float,
         nargs=2,
         metavar=("LOW", "HIGH"),
         help="Frequency band, cycles/voxel (default: chosen from the data)",
     )
-    g = p.add_argument_group("compute")
-    _add_device_arg(g)
     g.add_argument(
         "--tile-size",
         type=int,
@@ -658,7 +664,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         raise SystemExit(
             "error: orientations are too fine for Amira's whole-degree codes"
         )
-    cc = result.correlation if args.float else result.correlation_bytes()
+    cc = result.correlation_bytes()
     prefix = args.output_prefix
     cc_lattice = AmiraLattice(cc, image.bounding_box, image.units)
     codes_lattice = AmiraLattice(codes, image.bounding_box, image.units)
@@ -684,8 +690,7 @@ def _add_trace_parser(sub) -> None:
         help="Trace lines from correlation + orientation fields (.mrc or .am).",
         description=(
             "Trace centerlines from the output of 'cyltrace correlate' or "
-            "Amira's Cylinder Correlation (byte or float correlation field, "
-            "ushort orientation codes; MRC or AmiraMesh) and write "
+            "Amira's Cylinder Correlation (MRC or AmiraMesh) and write "
             "<prefix>_CorrelationLines.mrc (one-voxel instance mask, label n = "
             "n-th traced line) and <prefix>_CorrelationLines.star (the line "
             "points; rlnHelicalTubeID = mask label, coordinates in voxels). "
@@ -698,20 +703,22 @@ def _add_trace_parser(sub) -> None:
     _add_prefix_arg(p, "the correlation file's path without _CorrelationField.<ext>")
     _add_species_arg(p)
     _add_angpix_arg(p, "the fields'")
-    _add_amira_arg(p, "the traced lines as a spatial graph")
+    _add_device_arg(p)
     _add_trace_args(p)
-    _add_compute_args(p, tile_size=False)
+    advanced = _add_advanced_group(p)
+    _add_amira_arg(advanced, "the traced lines as a spatial graph")
+    _add_trace_advanced(advanced)
     p.set_defaults(func=_run_trace)
 
 
 def _add_trace_args(p) -> None:
     """Tracing option group (shared by trace and run)."""
-    g = p.add_argument_group("tracing", "Lengths in nm.")
+    g = p.add_argument_group("tracing", f"Lengths in nm. {_PRESET_NOTE}")
     g.add_argument(
         "--min-seed",
         type=float,
-        help="Minimum seed correlation, on the field's scale (255 x CC unless "
-        "correlate --float; default: 80%% of the field's maximum)",
+        help="Minimum seed correlation, on the field's 0-255 scale (255 x CC; "
+        "default: 80%% of the field's maximum)",
     )
     g.add_argument(
         "--min-continuation",
@@ -721,23 +728,12 @@ def _add_trace_args(p) -> None:
     g.add_argument(
         "--cone-length",
         type=float,
-        help="Search cone length = maximum step (required unless --species)",
+        help="Search cone length = maximum step (required without --species)",
     )
     g.add_argument(
         "--cone-angle",
         type=float,
         help="Full search cone angle, degrees (default 37 or the preset)",
-    )
-    g.add_argument(
-        "--min-step",
-        type=float,
-        help="Minimum step as a fraction of cone length (default 0.1 or the preset)",
-    )
-    g.add_argument(
-        "--direction-coefficient",
-        type=float,
-        default=0.3,
-        help="Direction coefficient w (default 0.3)",
     )
     g.add_argument(
         "--min-distance",
@@ -751,6 +747,21 @@ def _add_trace_args(p) -> None:
     )
 
 
+def _add_trace_advanced(g) -> None:
+    """Advanced tracing options (shared by trace and run)."""
+    g.add_argument(
+        "--min-step",
+        type=float,
+        help="Minimum step as a fraction of cone length (default 0.1 or the preset)",
+    )
+    g.add_argument(
+        "--direction-coefficient",
+        type=float,
+        default=0.3,
+        help="Direction coefficient w (default 0.3)",
+    )
+
+
 def _add_run_parser(sub) -> None:
     p = sub.add_parser(
         "run",
@@ -759,21 +770,24 @@ def _add_run_parser(sub) -> None:
             "Run 'cyltrace correlate' and then 'cyltrace trace' on its output, "
             "e.g. 'cyltrace run tomo.mrc --contrast dark --species microtubule'. "
             "Writes <prefix>_CorrelationField.mrc, <prefix>_OrientationField.mrc, "
-            "<prefix>_CorrelationLines.mrc and <prefix>_CorrelationLines.star "
-            "(plus the Amira .am versions with --amira). Lengths are in nm, "
-            "converted to voxels with the input's pixel size (from its header, "
-            "or --angpix)."
+            "<prefix>_CorrelationLines.mrc and <prefix>_CorrelationLines.star. "
+            "Lengths are in nm, converted to voxels with the input's pixel size "
+            "(from its header, or --angpix)."
         ),
     )
     p.add_argument("input", help="Tomogram, .am or .mrc")
     _add_prefix_arg(p)
     _add_species_arg(p)
     _add_angpix_arg(p, "the input's")
-    _add_float_arg(p)
-    _add_amira_arg(p, "the fields and the traced lines")
-    _add_correlate_args(p)
+    _add_correlate_options(p)
+    _add_device_arg(p)
+    _add_template_args(p)
+    _add_wedge_args(p)
     _add_trace_args(p)
-    _add_compute_args(p)
+    advanced = _add_advanced_group(p)
+    _add_amira_arg(advanced, "the fields and the traced lines")
+    _add_correlate_advanced(advanced)
+    _add_trace_advanced(advanced)
     p.set_defaults(func=_run_run)
 
 

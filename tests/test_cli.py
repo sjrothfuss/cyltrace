@@ -207,19 +207,19 @@ def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
         np.testing.assert_allclose(10 * am.voxel_size, mrc.voxel_size)
 
 
-def test_correlate_wedge_and_float_output(tmp_path):
+def test_correlate_with_slice_wedge(tmp_path):
     _tube_mrc(tmp_path / "tomo.mrc")
     tlt = tmp_path / "a.tlt"
     tlt.write_text("\n".join(str(a) for a in range(-60, 61, 3)))
     args = _correlate_args(
         tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices", "--tilt-angles",
-        str(tlt), "--float",
+        str(tlt),
     )  # fmt: skip
     assert main(args) == 0
     from cyltrace.io.mrc import read_mrc_lattice
 
     cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
-    assert cc.dtype == np.float32 and cc.max() <= 1.0
+    assert cc.dtype == np.uint16 and 0.5 * 255 < cc.max() <= 255  # 255 x CC
 
 
 def test_correlate_reads_byte_mrcs_without_a_sign_option(tmp_path, capsys):
@@ -255,9 +255,19 @@ def test_help_groups_options(capsys):
     with pytest.raises(SystemExit):
         main(["run", "--help"])
     out = capsys.readouterr().out
-    titles = ["template:", "correlation:", "missing wedge:", "tracing:", "compute:"]
+    titles = ["options:", "template:", "missing wedge:", "tracing:", "advanced:"]
     positions = [out.index(f"\n{t}\n") for t in titles]
     assert positions == sorted(positions)
+    options = out[positions[0] : positions[1]]
+    advanced = out[positions[-1] :]
+    for flag in ("--contrast", "--mask", "--device", "--species", "--angpix"):
+        assert flag in options
+    for flag in (
+        "--amira", "--angular-sampling", "--min-std", "--tile-size",
+        "--min-angle-to-z", "--min-step", "--direction-coefficient",
+    ):  # fmt: skip
+        assert flag in advanced
+    assert "--float" not in out
 
 
 def _mask_mrc(path, data):
@@ -274,7 +284,6 @@ def test_correlate_mask_zeroes_masked_region(tmp_path, capsys):
     _mask_mrc(tmp_path / "mask.mrc", mask)
     args = _correlate_args(
         tmp_path, tmp_path / "tomo.mrc", "--mask", str(tmp_path / "mask.mrc"),
-        "--float",
     )  # fmt: skip
     assert main(args) == 0
     assert "37.5% of voxels excluded" in capsys.readouterr().err
@@ -282,7 +291,7 @@ def test_correlate_mask_zeroes_masked_region(tmp_path, capsys):
 
     cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
     assert np.all(cc[:, :, 30:] == 0)
-    assert cc[16, 20, 20] > 0.5
+    assert cc[16, 20, 20] > 0.5 * 255
 
 
 def test_correlate_mask_errors(tmp_path):
@@ -564,12 +573,6 @@ def test_angpix_corrects_a_mislabeled_header(tmp_path, capsys):
     assert _read_star(tmp_path / "again_CorrelationLines.star")[0][
         "rlnImagePixelSize"
     ].tolist() == [10.0]
-
-
-def test_float_cc_header_is_mode_2(tmp_path):
-    _tube_mrc(tmp_path / "tomo.mrc")
-    assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--float")) == 0
-    assert _header(tmp_path / "out_CorrelationField.mrc") == (10.0, 0.0, 2)
 
 
 def test_missing_or_default_pixel_size(tmp_path, capsys):
