@@ -43,7 +43,7 @@ Problems found while running cyltrace on real data. Each entry has the evidence,
 
 ## 3. Amira asks for units on every `.am` written from an MRC input (`Coordinates "Angstrom"` is not an Amira unit)
 
-**Status:** open. Found 2026-12-01 when loading the trial's traces in Amira (screenshot: `/data4gpu/spencer_4/synaptic_actin/reference_material/Pasted 2026-12-01 at 09.57.46.tiff`).
+**Status:** **Fixed** in cb9eae5 (closed 2026-12-16). Since that commit the CLI works in nm and writes every `.am` with `Coordinates "nm"`, the unit Amira's own files use. Amira accepts `"nm"` and `"Ångstrom"` but not `"Angstrom"` (SJR, 2026-12-16). The latin-1 `"Å"` label proposed below was therefore not needed. Found 2026-12-01 when loading the trial's traces in Amira (screenshot: `/data4gpu/spencer_4/synaptic_actin/reference_material/Pasted 2026-12-01 at 09.57.46.tiff`).
 
 **Symptom.** When a cyltrace graph is opened (e.g. `isonet2_segmentation_trial/traces/Position_8_easymode.CorrelationLines.am`), Amira shows a "Units Editor" box: *"No units found in <file>. Use: nanometer [nm]"*. It appears for every file, so the user has to pick a unit by hand each time.
 
@@ -67,3 +67,13 @@ Problems found while running cyltrace on real data. Each entry has the evidence,
 Or replace the label in existing files: `sed -i 's/Coordinates "Angstrom"/Coordinates "\xc5"/' file.am` (GNU sed). The traces then line up with the tomogram (confirmed by the user, 2026-12-01). The dialog only relabels the numbers: Position_8 shows 2786…8947 either way.
 
 Downstream files built with the same convention (`isonet2_segmentation_trial/sta/20261130-analyze_scores.py`, `units="Angstrom"`) have the same problem. They should follow whatever unit string is adopted here.
+
+---
+
+## 4. Help text needs an edit for grammar and word choice (task, not a bug)
+
+**Status:** open. Added 2026-12-16 for SJR to do by hand.
+
+**What.** Reword the `--help` text of `wedge`, `correlate`, `trace` and `run` for grammar and word choice. The behaviour is settled: options are grouped as top-level options, *template*, *missing wedge*, *tracing* and *advanced* (commit 0acbdc7).
+
+**Where.** `src/cyltrace/cli.py`: each command's `description=` and the `help=` strings in the `_add_*` helpers, which `run` shares with `correlate` and `trace`. `tests/test_cli.py::test_help_groups_options` checks only group titles and which options sit in which group, so rewording won't break it. Check the result with `cyltrace <command> --help`.

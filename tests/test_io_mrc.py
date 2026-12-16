@@ -13,15 +13,18 @@ def _lattice(dtype, units="nm"):
 
 
 @pytest.mark.parametrize("dtype", [np.uint16, np.int16, np.float32])
-def test_round_trip_converts_nm_to_angstrom(tmp_path, dtype):
+def test_round_trip_in_nm_with_angstrom_header(tmp_path, dtype):
+    import mrcfile
+
     lat = _lattice(dtype)
     write_mrc_lattice(tmp_path / "a.mrc", lat)
+    with mrcfile.open(tmp_path / "a.mrc") as mrc:  # the header is in Angstrom
+        assert float(mrc.voxel_size.x) == 20 and float(mrc.header.origin.x) == 40
     back = read_mrc_lattice(tmp_path / "a.mrc")
-    assert back.units == "Angstrom"
+    assert back.units == "nm"
     assert back.data.dtype == dtype
     np.testing.assert_array_equal(back.data, lat.data)
-    np.testing.assert_allclose(back.bounding_box, np.array(lat.bounding_box) * 10)
-    np.testing.assert_allclose(back.voxel_size, [20, 20, 20])
+    np.testing.assert_allclose(back.bounding_box, lat.bounding_box)
 
 
 def test_uint8_is_stored_unsigned_16_bit_with_values_intact(tmp_path):
@@ -38,12 +41,12 @@ def test_float64_is_written_as_float32(tmp_path):
     assert read_mrc_lattice(tmp_path / "a.mrc").data.dtype == np.float32
 
 
-def test_unknown_units_warn_and_stay_unconverted(tmp_path):
+def test_unknown_units_warn_and_are_written_as_angstrom(tmp_path):
     with pytest.warns(UserWarning, match="unknown units"):
         write_mrc_lattice(tmp_path / "a.mrc", _lattice(np.float32, units=None))
-    np.testing.assert_allclose(
-        read_mrc_lattice(tmp_path / "a.mrc").voxel_size, [2, 2, 2]
-    )
+    np.testing.assert_allclose(  # 2 written as Angstrom, read back in nm
+        read_mrc_lattice(tmp_path / "a.mrc").voxel_size, [0.2, 0.2, 0.2], rtol=1e-6
+    )  # the header holds float32
 
 
 def test_write_errors(tmp_path):

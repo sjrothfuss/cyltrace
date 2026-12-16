@@ -169,7 +169,7 @@ def test_correlate_then_trace(tmp_path, capsys):
     # MRC has no unsigned byte: the byte-scale CC (0-255) is stored as uint16.
     assert cc.data.dtype == np.uint16 and cc.data.max() <= 255
     assert codes.data.dtype == np.uint16
-    np.testing.assert_allclose(cc.voxel_size, 10.0)
+    np.testing.assert_allclose(cc.voxel_size, 1.0)  # nm
     assert cc.data[16, 20, 24] > 0.5 * 255
     assert main(
         [
@@ -203,8 +203,8 @@ def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
         mrc = read_mrc_lattice(tmp_path / f"out_{name}.mrc")
         assert am.data.dtype == dtype
         np.testing.assert_array_equal(am.data, mrc.data)
-        assert am.units == "nm"  # the .mrc is in Angstrom
-        np.testing.assert_allclose(10 * am.voxel_size, mrc.voxel_size)
+        assert am.units == mrc.units == "nm"
+        np.testing.assert_allclose(am.bounding_box, mrc.bounding_box)
 
 
 def test_correlate_with_slice_wedge(tmp_path):
@@ -586,7 +586,7 @@ def test_missing_or_default_pixel_size(tmp_path, capsys):
     main(_correlate_args(tmp_path, tmp_path / "one.mrc", "--length", "1.6",
                          "--outer-radius", "0.4", "--inner-radius", "0.2",
                          "--mask-radius", "0.6"))  # fmt: skip
-    assert "pixel size of exactly 1 Angstrom" in capsys.readouterr().err
+    assert "pixel size of exactly 1 A in its header" in capsys.readouterr().err
     with pytest.raises(SystemExit, match="--angpix must be positive"):
         main(_correlate_args(tmp_path, tmp_path / "one.mrc", "--angpix", "0"))
 

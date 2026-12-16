@@ -380,7 +380,7 @@ def _in_nm(lattice: AmiraLattice, path: str, angpix: float | None) -> AmiraLatti
     The pixel size is ``angpix`` (Angstrom) if given, which keeps the origin's
     position in voxels (0 if the header has no pixel size); otherwise it is the
     header's, converted from the lattice's units. Unknown units or a missing
-    pixel size are an error without ``angpix``; a pixel size of exactly 1 (a
+    pixel size are an error without ``angpix``; a pixel size of exactly 1 A (a
     common default for an unset header) is a warning.
     """
     voxel = lattice.voxel_size  # file units; 0 if the header has none
@@ -406,11 +406,11 @@ def _in_nm(lattice: AmiraLattice, path: str, angpix: float | None) -> AmiraLatti
                 f"error: {path}: voxel size must be isotropic, got {voxel}; pass "
                 "--angpix to override"
             )
-        if abs(voxel[0] - 1) < 1e-6:
+        if abs(voxel[0] * scale - 1) < 1e-6:
             print(
-                f"warning: {path} has a pixel size of exactly 1 {lattice.units} "
-                "in its header, a common default for an unset one; if it is "
-                "wrong, pass --angpix (pixel size in Angstrom)",
+                f"warning: {path} has a pixel size of exactly 1 A in its header, "
+                "a common default for an unset one; if it is wrong, pass "
+                "--angpix (pixel size in Angstrom)",
                 file=sys.stderr,
             )
         nm = float(voxel[0]) * scale / 10

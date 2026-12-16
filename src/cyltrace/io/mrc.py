@@ -1,7 +1,8 @@
 """MRC volumes as lattices (the container used for the Amira fields).
 
-MRC headers hold the voxel size and origin in Angstrom, so lattices are
-converted to Angstrom on write and are always in Angstrom after a read.
+MRC headers hold the voxel size and origin in Angstrom. Lattices are read
+in nm (the unit of the command line and of Amira's own files) and converted
+to Angstrom on write.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ def detect_byte_sign(header, data) -> tuple[str, str, bool]:
 
 
 def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLattice:
-    """Read a 3-D MRC as a lattice in Angstrom.
+    """Read a 3-D MRC as a lattice in nm.
 
     Args:
         path: ``.mrc``/``.rec`` file; data shape ``(z, y, x)``.
@@ -72,8 +73,9 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
 
     Returns:
         Lattice with ``bounding_box`` from the header origin and voxel size
-        (origin = centre of voxel 0) and ``units = "Angstrom"``. A header
-        without a voxel size gives voxel size 0: callers must supply one.
+        (origin = centre of voxel 0), converted from Angstrom to nm, and
+        ``units = "nm"``. A header without a voxel size gives voxel size 0:
+        callers must supply one.
 
     Raises:
         ValueError: Not 3-D.
@@ -94,12 +96,13 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
         raise ValueError(f"{path} is not a 3-D volume")
     if data.dtype.itemsize == 1:
         data = data.view(np.uint8 if byte_sign == "unsigned" else np.int8)
-    voxel = np.maximum(voxel, 0)
+    voxel = np.maximum(voxel, 0) / 10  # Angstrom -> nm
+    origin = origin / 10
     nz, ny, nx = data.shape
     bbox = []
     for o, v, n in zip(origin, voxel, (nx, ny, nz)):
         bbox += [float(o), float(o + v * (n - 1))]
-    return AmiraLattice(data, tuple(bbox), "Angstrom")
+    return AmiraLattice(data, tuple(bbox), "nm")
 
 
 def write_mrc_lattice(path: str | Path, lattice: AmiraLattice) -> None:
