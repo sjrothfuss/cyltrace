@@ -10,8 +10,8 @@ cyltrace run tomo.mrc --contrast dark --species microtubule
 ```
 
 correlates the tomogram, then traces the result, writing
-`tomo.CorrelationField.mrc`, `tomo.OrientationField.mrc`,
-`tomo.CorrelationLines.mrc` and `tomo.CorrelationLines.star` next to the
+`tomo_CorrelationField.mrc`, `tomo_OrientationField.mrc`,
+`tomo_CorrelationLines.mrc` and `tomo_CorrelationLines.star` next to the
 input. `run` accepts every `correlate` and `trace` option below;
 `cyltrace <command> --help` lists them all.
 
@@ -44,9 +44,10 @@ Defaults shared by the commands:
   e.g. segmentations.
 - `--min-seed` / `--min-continuation`: 80 % / 70 % of the correlation field's
   maximum, with a note that this may not suit your data.
-- Outputs: every command writes `<prefix>.*`. `-o PREFIX` defaults to the
-  input's path without its extension (`correlate`, `run`) or the correlation
-  file's path without `.CorrelationField.<ext>` (`trace`).
+- Outputs: every command writes `<prefix>_<Type>.<ext>`, e.g.
+  `tomo_CorrelationField.mrc`. `-o PREFIX` defaults to the input's path
+  without its extension (`correlate`, `run`) or the correlation file's path
+  without `_CorrelationField.<ext>` (`trace`).
 - `--amira` also writes each output as an Amira `.am` file (the fields as
   AmiraMesh lattices, the lines as a spatial graph), e.g. to compare with
   Amira.
@@ -73,9 +74,9 @@ cyltrace correlate tomo.rec \
     --contrast dark --tilt-angles tomo_fid.tlt --tilt-axis y
 ```
 
-writes `tomo.CorrelationField.mrc` (byte scale, 255 × CC, stored as 16-bit
+writes `tomo_CorrelationField.mrc` (byte scale, 255 × CC, stored as 16-bit
 because MRC has no unsigned byte; `--float` for CC in [-1, 1]) and
-`tomo.OrientationField.mrc` (Amira orientation codes, 16-bit). Lengths are
+`tomo_OrientationField.mrc` (Amira orientation codes, 16-bit). Lengths are
 in nm. The template must fit the volume: an outer or mask cylinder diameter
 wider than the smallest axis (often z), or a template box (about
 2·√((length/2)² + mask radius²) voxels, needed in any orientation) larger than
@@ -113,13 +114,13 @@ Amira's Cylinder Correlation output saved as uncompressed AmiraMesh.
 
 ```bash
 cyltrace trace \
-    --correlation tomo.CorrelationField.mrc \
-    --orientation tomo.OrientationField.mrc \
+    --correlation tomo_CorrelationField.mrc \
+    --orientation tomo_OrientationField.mrc \
     --species microtubule --min-seed 180 --min-continuation 140
 ```
 
-writes the lines as `tomo.CorrelationLines.star` and
-`tomo.CorrelationLines.mrc` (below). The
+writes the lines as `tomo_CorrelationLines.star` and
+`tomo_CorrelationLines.mrc` (below). The
 options follow Amira's *Trace Correlation Lines* ports: `--min-seed`,
 `--min-continuation` (on the field's scale: 255 × CC unless `--float`),
 `--cone-length`, `--cone-angle` (full angle, default 37°), `--min-step`
@@ -129,14 +130,14 @@ Lengths are in nm (`--angpix` as for `correlate`; Amira exports state their
 unit, so check it is right). Without `--species`, `--min-distance` defaults to 0,
 which re-traces each filament from many seeds: set it.
 
-`<prefix>.CorrelationLines.star` is a RELION-style STAR file with one row per
+`<prefix>_CorrelationLines.star` is a RELION-style STAR file with one row per
 line point, each line's points in order: `rlnHelicalTubeID` (the line's
 number, from 1 in the order traced), `rlnCoordinateX/Y/Z` (voxels of the
 correlation field, from 0), `rlnHelicalTrackLengthAngst` (distance along the
 line from its first point, Å) and `cylContinuationQuality`. The optics block
 holds the voxel size (`rlnImagePixelSize`, Å).
 
-`<prefix>.CorrelationLines.mrc` holds the same centerlines as an
+`<prefix>_CorrelationLines.mrc` holds the same centerlines as an
 instance-label volume, like Amira's *Convert Geometry to Label*: uint16, on
 the correlation field's grid (voxel size and origin in Å), one-voxel
 26-connected lines, label n = line n of the STAR file (edge n − 1 of the

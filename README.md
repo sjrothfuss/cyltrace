@@ -107,10 +107,10 @@ It writes four files next to the input:
 
 | File | Contents |
 | --- | --- |
-| `tomo.CorrelationLines.star` | the traced filaments: one row per point, numbered by filament |
-| `tomo.CorrelationLines.mrc` | the same filaments as an instance mask (label *n* = filament *n*) |
-| `tomo.CorrelationField.mrc` | the cylinder correlation at every voxel |
-| `tomo.OrientationField.mrc` | the best cylinder orientation at every voxel |
+| `tomo_CorrelationLines.star` | the traced filaments: one row per point, numbered by filament |
+| `tomo_CorrelationLines.mrc` | the same filaments as an instance mask (label *n* = filament *n*) |
+| `tomo_CorrelationField.mrc` | the cylinder correlation at every voxel |
+| `tomo_OrientationField.mrc` | the best cylinder orientation at every voxel |
 
 - `--species actin|microtubule` sets template and tracing parameters that are typical for that molecule; any option given explicitly overrides the preset.
 - `--min-seed` and `--min-continuation` decide what gets traced. They default to 80 % and 70 % of the correlation maximum.

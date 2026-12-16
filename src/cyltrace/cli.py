@@ -63,8 +63,8 @@ def _add_correlate_parser(sub) -> None:
         help="Cylinder correlation of a tomogram (Amira Cylinder Correlation).",
         description=(
             "Correlate a tomogram with a solid or hollow cylinder at all "
-            "half-sphere orientations and write <prefix>.CorrelationField.mrc "
-            "and <prefix>.OrientationField.mrc (Amira's orientation codes; "
+            "half-sphere orientations and write <prefix>_CorrelationField.mrc "
+            "and <prefix>_OrientationField.mrc (Amira's orientation codes; "
             "with --amira also the Amira-compatible .am versions). "
             "Lengths are in nm, converted to voxels with the input's pixel size "
             "(from its header, or --angpix)."
@@ -662,11 +662,11 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
     prefix = args.output_prefix
     cc_lattice = AmiraLattice(cc, image.bounding_box, image.units)
     codes_lattice = AmiraLattice(codes, image.bounding_box, image.units)
-    written = [f"{prefix}.CorrelationField.mrc", f"{prefix}.OrientationField.mrc"]
+    written = [f"{prefix}_CorrelationField.mrc", f"{prefix}_OrientationField.mrc"]
     write_mrc_lattice(written[0], cc_lattice)
     write_mrc_lattice(written[1], codes_lattice)
     if args.amira:
-        written += [f"{prefix}.CorrelationField.am", f"{prefix}.OrientationField.am"]
+        written += [f"{prefix}_CorrelationField.am", f"{prefix}_OrientationField.am"]
         write_lattice(written[2], cc_lattice)
         write_lattice(written[3], codes_lattice)
     print(
@@ -686,8 +686,8 @@ def _add_trace_parser(sub) -> None:
             "Trace centerlines from the output of 'cyltrace correlate' or "
             "Amira's Cylinder Correlation (byte or float correlation field, "
             "ushort orientation codes; MRC or AmiraMesh) and write "
-            "<prefix>.CorrelationLines.mrc (one-voxel instance mask, label n = "
-            "n-th traced line) and <prefix>.CorrelationLines.star (the line "
+            "<prefix>_CorrelationLines.mrc (one-voxel instance mask, label n = "
+            "n-th traced line) and <prefix>_CorrelationLines.star (the line "
             "points; rlnHelicalTubeID = mask label, coordinates in voxels). "
             "Lengths are in nm, converted to voxels with the fields' pixel size "
             "(from their headers, or --angpix)."
@@ -695,7 +695,7 @@ def _add_trace_parser(sub) -> None:
     )
     p.add_argument("--correlation", required=True, help="CorrelationField .mrc or .am")
     p.add_argument("--orientation", required=True, help="OrientationField .mrc or .am")
-    _add_prefix_arg(p, "the correlation file's path without .CorrelationField.<ext>")
+    _add_prefix_arg(p, "the correlation file's path without _CorrelationField.<ext>")
     _add_species_arg(p)
     _add_angpix_arg(p, "the fields'")
     _add_amira_arg(p, "the traced lines as a spatial graph")
@@ -758,8 +758,8 @@ def _add_run_parser(sub) -> None:
         description=(
             "Run 'cyltrace correlate' and then 'cyltrace trace' on its output, "
             "e.g. 'cyltrace run tomo.mrc --contrast dark --species microtubule'. "
-            "Writes <prefix>.CorrelationField.mrc, <prefix>.OrientationField.mrc, "
-            "<prefix>.CorrelationLines.mrc and <prefix>.CorrelationLines.star "
+            "Writes <prefix>_CorrelationField.mrc, <prefix>_OrientationField.mrc, "
+            "<prefix>_CorrelationLines.mrc and <prefix>_CorrelationLines.star "
             "(plus the Amira .am versions with --amira). Lengths are in nm, "
             "converted to voxels with the input's pixel size (from its header, "
             "or --angpix)."
@@ -815,7 +815,7 @@ def _run_trace(args) -> int:
         )
     if args.output_prefix is None:
         stem = Path(args.correlation).with_suffix("").name
-        stem = stem.removesuffix(".CorrelationField")
+        stem = stem.removesuffix("_CorrelationField")
         args.output_prefix = str(Path(args.correlation).with_name(stem))
     return _trace(args, corr, orient)
 
@@ -899,7 +899,7 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
         raise SystemExit(f"error: {err}") from None
     finally:
         finish()
-    prefix = f"{args.output_prefix}.CorrelationLines"
+    prefix = f"{args.output_prefix}_CorrelationLines"
     pixel_size = float(voxel[0]) * 10  # nm -> Angstrom
     written = []
     if args.amira:  # first: the full-resolution result survives any later error

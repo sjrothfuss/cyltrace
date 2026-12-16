@@ -46,8 +46,8 @@ def test_trace_command_writes_star_and_mask(tmp_path, capsys):
     _write_fields(tmp_path)
     assert main(_args(tmp_path, "--min-distance", "8", "--amira")) == 0
     err = capsys.readouterr().err
-    assert "Traced 1 lines" in err and "lines.CorrelationLines.star" in err
-    optics, pts = _read_star(tmp_path / "lines.CorrelationLines.star")
+    assert "Traced 1 lines" in err and "lines_CorrelationLines.star" in err
+    optics, pts = _read_star(tmp_path / "lines_CorrelationLines.star")
     assert optics["rlnImagePixelSize"].tolist() == [20.0]  # 2 nm in Angstrom
     assert (pts["rlnHelicalTubeID"] == 1).all()
     assert (pts["rlnOpticsGroup"] == 1).all()
@@ -56,7 +56,7 @@ def test_trace_command_writes_star_and_mask(tmp_path, capsys):
     track = pts["rlnHelicalTrackLengthAngst"].to_numpy()
     assert track[0] == 0 and (np.diff(track) > 0).all()
     # The star file and the .am graph hold the same line.
-    graph = read_spatial_graph(tmp_path / "lines.CorrelationLines.am")
+    graph = read_spatial_graph(tmp_path / "lines_CorrelationLines.am")
     assert len(graph.edges) == 1 and graph.units == "nm"
     gpts = graph.edge_points(0)
     xyz = pts[["rlnCoordinateX", "rlnCoordinateY", "rlnCoordinateZ"]].to_numpy()
@@ -66,7 +66,7 @@ def test_trace_command_writes_star_and_mask(tmp_path, capsys):
         pts["cylContinuationQuality"], graph.point_attributes["ContinuationQuality"]
     )
     # The mask: label 1 on the line's voxels, on the field's grid, in Angstrom.
-    with mrcfile.open(tmp_path / "lines.CorrelationLines.mrc") as mrc:
+    with mrcfile.open(tmp_path / "lines_CorrelationLines.mrc") as mrc:
         labels = mrc.data.copy()
         voxel, origin = mrc.voxel_size, mrc.header.origin
     assert labels.dtype == np.uint16 and labels.shape == (30, 40, 80)
@@ -82,8 +82,8 @@ def test_trace_command_writes_no_amira_by_default(tmp_path):
     _write_fields(tmp_path)
     assert main(_args(tmp_path, "--min-distance", "8")) == 0
     assert sorted(p.name for p in tmp_path.glob("lines*")) == [
-        "lines.CorrelationLines.mrc",
-        "lines.CorrelationLines.star",
+        "lines_CorrelationLines.mrc",
+        "lines_CorrelationLines.star",
     ]
 
 
@@ -96,12 +96,12 @@ def test_trace_command_empty_outputs_and_warning_when_no_lines(tmp_path, capsys)
     assert "Traced 0 lines" in err
     assert "warning: no lines were traced" in err
     assert "--min-seed (200; correlation maximum 100)" in err
-    optics, pts = _read_star(tmp_path / "lines.CorrelationLines.star")
+    optics, pts = _read_star(tmp_path / "lines_CorrelationLines.star")
     assert optics["rlnImagePixelSize"].tolist() == [20.0]
     assert len(pts) == 0 and "rlnHelicalTubeID" in pts.columns
-    with mrcfile.open(tmp_path / "lines.CorrelationLines.mrc") as mrc:
+    with mrcfile.open(tmp_path / "lines_CorrelationLines.mrc") as mrc:
         assert mrc.data.shape == (30, 40, 80) and not mrc.data.any()
-    graph = read_spatial_graph(tmp_path / "lines.CorrelationLines.am")
+    graph = read_spatial_graph(tmp_path / "lines_CorrelationLines.am")
     assert graph.edges.shape == (0, 2) and graph.units == "nm"
     assert set(graph.edge_attributes) == {"CurvedLength"}
     assert set(graph.point_attributes) == {"ContinuationQuality"}
@@ -117,10 +117,10 @@ def test_trace_command_too_many_filaments_keeps_star_and_graph(tmp_path, monkeyp
     _write_fields(tmp_path)
     with pytest.raises(SystemExit, match="too many filaments") as err:
         main(_args(tmp_path, "--min-distance", "8", "--amira"))
-    assert "lines.CorrelationLines.star" in str(err.value)
-    assert (tmp_path / "lines.CorrelationLines.star").exists()
-    assert (tmp_path / "lines.CorrelationLines.am").exists()
-    assert not (tmp_path / "lines.CorrelationLines.mrc").exists()
+    assert "lines_CorrelationLines.star" in str(err.value)
+    assert (tmp_path / "lines_CorrelationLines.star").exists()
+    assert (tmp_path / "lines_CorrelationLines.am").exists()
+    assert not (tmp_path / "lines_CorrelationLines.mrc").exists()
 
 
 def test_trace_command_rejects_float_orientation(tmp_path):
@@ -164,8 +164,8 @@ def test_correlate_then_trace(tmp_path, capsys):
 
     # By default: MRC fields only, no Amira files.
     assert not list(tmp_path.glob("*.am"))
-    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc")
-    codes = read_mrc_lattice(tmp_path / "out.OrientationField.mrc")
+    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc")
+    codes = read_mrc_lattice(tmp_path / "out_OrientationField.mrc")
     # MRC has no unsigned byte: the byte-scale CC (0-255) is stored as uint16.
     assert cc.data.dtype == np.uint16 and cc.data.max() <= 255
     assert codes.data.dtype == np.uint16
@@ -174,17 +174,17 @@ def test_correlate_then_trace(tmp_path, capsys):
     assert main(
         [
             "trace",
-            "--correlation", str(tmp_path / "out.CorrelationField.mrc"),
-            "--orientation", str(tmp_path / "out.OrientationField.mrc"),
+            "--correlation", str(tmp_path / "out_CorrelationField.mrc"),
+            "--orientation", str(tmp_path / "out_OrientationField.mrc"),
             "--min-seed", "150", "--min-continuation", "100",
             "--cone-length", "8", "--min-distance", "6",
         ]
     ) == 0  # fmt: skip
-    # Default prefix: the correlation path without .CorrelationField.mrc.
-    _, pts = _read_star(tmp_path / "out.CorrelationLines.star")
+    # Default prefix: the correlation path without _CorrelationField.mrc.
+    _, pts = _read_star(tmp_path / "out_CorrelationLines.star")
     assert pts["rlnHelicalTubeID"].nunique() == 1
     assert np.ptp(pts["rlnCoordinateX"]) > 20  # runs along x, in voxels
-    assert (tmp_path / "out.CorrelationLines.mrc").exists()
+    assert (tmp_path / "out_CorrelationLines.mrc").exists()
     assert not list(tmp_path.glob("*.am"))
 
 
@@ -194,13 +194,13 @@ def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
 
     _tube_mrc(tmp_path / "tomo.mrc")
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--amira")) == 0
-    assert "out.CorrelationField.am" in capsys.readouterr().err
+    assert "out_CorrelationField.am" in capsys.readouterr().err
     for name, dtype in (
         ("CorrelationField", np.uint8),
         ("OrientationField", np.uint16),
     ):
-        am = read_lattice(tmp_path / f"out.{name}.am")
-        mrc = read_mrc_lattice(tmp_path / f"out.{name}.mrc")
+        am = read_lattice(tmp_path / f"out_{name}.am")
+        mrc = read_mrc_lattice(tmp_path / f"out_{name}.mrc")
         assert am.data.dtype == dtype
         np.testing.assert_array_equal(am.data, mrc.data)
         assert am.units == "nm"  # the .mrc is in Angstrom
@@ -218,7 +218,7 @@ def test_correlate_wedge_and_float_output(tmp_path):
     assert main(args) == 0
     from cyltrace.io.mrc import read_mrc_lattice
 
-    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc").data
+    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
     assert cc.dtype == np.float32 and cc.max() <= 1.0
 
 
@@ -245,7 +245,7 @@ def test_correlate_min_std_zeroes_low_variance_regions(tmp_path):
     _tube_mrc(tmp_path / "tomo.mrc")  # 0/1 values: local std is at most 0.5
     args = _correlate_args(tmp_path, tmp_path / "tomo.mrc", "--min-std", "1")
     assert main(args) == 0
-    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc").data
+    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
     assert not cc.any()
     with pytest.raises(SystemExit):  # renamed to --min-std
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--threshold", "1"))
@@ -280,7 +280,7 @@ def test_correlate_mask_zeroes_masked_region(tmp_path, capsys):
     assert "37.5% of voxels excluded" in capsys.readouterr().err
     from cyltrace.io.mrc import read_mrc_lattice
 
-    cc = read_mrc_lattice(tmp_path / "out.CorrelationField.mrc").data
+    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
     assert np.all(cc[:, :, 30:] == 0)
     assert cc[16, 20, 20] > 0.5
 
@@ -298,7 +298,7 @@ def test_correlate_mask_errors(tmp_path):
     _mask_mrc(tmp_path / "bytes.mrc", byte_mask)
     from cyltrace.io.mrc import read_mrc_lattice as read_lattice
 
-    cc_path = tmp_path / "out.CorrelationField.mrc"
+    cc_path = tmp_path / "out_CorrelationField.mrc"
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                                 str(tmp_path / "bytes.mrc"))) == 0  # fmt: skip
     assert not read_lattice(cc_path).data[:, :, 30:].any()
@@ -410,9 +410,9 @@ def test_trace_defaults_output_and_thresholds(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "--min-seed not given; using 80% of the correlation maximum (100)" in err
     assert "--min-continuation not given; using 70%" in err
-    _, pts = _read_star(tmp_path / "c.CorrelationLines.star")  # default prefix
+    _, pts = _read_star(tmp_path / "c_CorrelationLines.star")  # default prefix
     assert pts["rlnHelicalTubeID"].nunique() == 1
-    assert (tmp_path / "c.CorrelationLines.mrc").exists()
+    assert (tmp_path / "c_CorrelationLines.mrc").exists()
 
 
 def test_trace_species_preset_and_override(tmp_path, capsys):
@@ -428,7 +428,7 @@ def test_trace_species_preset_and_override(tmp_path, capsys):
     # Preset values in nm (the input's units); the explicit option is not listed.
     assert "actin preset (nm): cone length 100, cone angle 37, min step 0.1" in err
     assert "min distance" not in err.split("actin preset")[1].splitlines()[0]
-    _, pts = _read_star(tmp_path / "l.CorrelationLines.star")
+    _, pts = _read_star(tmp_path / "l_CorrelationLines.star")
     assert pts["rlnHelicalTubeID"].nunique() == 1
 
 
@@ -479,12 +479,12 @@ def test_run_microtubule_preset_with_defaults(tmp_path, capsys):
     assert "--min-seed not given" in err
     for ext in ("mrc", "am"):  # --amira adds the .am versions of the fields
         for name in ("CorrelationField", "OrientationField"):
-            assert (tmp_path / f"tomo.{name}.{ext}").exists()  # default prefix
+            assert (tmp_path / f"tomo_{name}.{ext}").exists()  # default prefix
     for ext in ("mrc", "star", "am"):
-        assert (tmp_path / f"tomo.CorrelationLines.{ext}").exists()
-    graph = read_spatial_graph(tmp_path / "tomo.CorrelationLines.am")
+        assert (tmp_path / f"tomo_CorrelationLines.{ext}").exists()
+    graph = read_spatial_graph(tmp_path / "tomo_CorrelationLines.am")
     assert len(graph.edges) >= 1
-    _, pts = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    _, pts = _read_star(tmp_path / "tomo_CorrelationLines.star")
     assert pts["rlnHelicalTubeID"].nunique() == len(graph.edges)
 
 
@@ -499,7 +499,7 @@ def test_run_on_nm_am_input(tmp_path):
         "--cone-length", "8", "--min-distance", "6",
     ]  # fmt: skip
     assert main(args) == 0
-    optics, pts = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    optics, pts = _read_star(tmp_path / "tomo_CorrelationLines.star")
     assert optics["rlnImagePixelSize"].tolist() == [10.0]  # 1 nm in Angstrom
     assert len(pts) > 0
     assert np.ptp(pts["rlnCoordinateX"]) > 20  # a long line along x, in voxels
@@ -549,19 +549,19 @@ def test_angpix_corrects_a_mislabeled_header(tmp_path, capsys):
         ("OrientationField", 6),
         ("CorrelationLines", 6),
     ):
-        assert _header(tmp_path / f"tomo.{name}.mrc") == (10.0, 50.0, mode)
-        assert mrcfile.validate(str(tmp_path / f"tomo.{name}.mrc"))
-    optics, pts = _read_star(tmp_path / "tomo.CorrelationLines.star")
+        assert _header(tmp_path / f"tomo_{name}.mrc") == (10.0, 50.0, mode)
+        assert mrcfile.validate(str(tmp_path / f"tomo_{name}.mrc"))
+    optics, pts = _read_star(tmp_path / "tomo_CorrelationLines.star")
     assert optics["rlnImagePixelSize"].tolist() == [10.0]
     assert np.ptp(pts["rlnCoordinateX"]) > 20
-    graph = read_spatial_graph(tmp_path / "tomo.CorrelationLines.am")
+    graph = read_spatial_graph(tmp_path / "tomo_CorrelationLines.am")
     assert graph.units == "nm"
     # Tracing the written fields needs no override: their headers are right.
-    assert main(["trace", "--correlation", str(tmp_path / "tomo.CorrelationField.mrc"),
-                 "--orientation", str(tmp_path / "tomo.OrientationField.mrc"),
+    assert main(["trace", "--correlation", str(tmp_path / "tomo_CorrelationField.mrc"),
+                 "--orientation", str(tmp_path / "tomo_OrientationField.mrc"),
                  "-o", str(tmp_path / "again"), "--min-seed", "150",
                  "--min-continuation", "100", "--cone-length", "8"]) == 0  # fmt: skip
-    assert _read_star(tmp_path / "again.CorrelationLines.star")[0][
+    assert _read_star(tmp_path / "again_CorrelationLines.star")[0][
         "rlnImagePixelSize"
     ].tolist() == [10.0]
 
@@ -569,7 +569,7 @@ def test_angpix_corrects_a_mislabeled_header(tmp_path, capsys):
 def test_float_cc_header_is_mode_2(tmp_path):
     _tube_mrc(tmp_path / "tomo.mrc")
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--float")) == 0
-    assert _header(tmp_path / "out.CorrelationField.mrc") == (10.0, 0.0, 2)
+    assert _header(tmp_path / "out_CorrelationField.mrc") == (10.0, 0.0, 2)
 
 
 def test_missing_or_default_pixel_size(tmp_path, capsys):
@@ -577,7 +577,7 @@ def test_missing_or_default_pixel_size(tmp_path, capsys):
     with pytest.raises(SystemExit, match="no pixel size in its header; pass --angpix"):
         main(_correlate_args(tmp_path, tmp_path / "none.mrc"))
     assert main(_correlate_args(tmp_path, tmp_path / "none.mrc", "--angpix", "10")) == 0
-    assert _header(tmp_path / "out.CorrelationField.mrc")[0] == 10.0
+    assert _header(tmp_path / "out_CorrelationField.mrc")[0] == 10.0
     capsys.readouterr()
     _tube_mrc(tmp_path / "one.mrc", voxel_size=1.0)
     main(_correlate_args(tmp_path, tmp_path / "one.mrc", "--length", "1.6",
@@ -610,7 +610,7 @@ def test_am_with_unknown_units_needs_angpix(tmp_path):
     with pytest.raises(SystemExit, match="unknown length unit None; pass --angpix"):
         main(_run_args(tmp_path / "tomo.am"))
     assert main(_run_args(tmp_path / "tomo.am", "--angpix", "10")) == 0
-    optics, _ = _read_star(tmp_path / "tomo.CorrelationLines.star")
+    optics, _ = _read_star(tmp_path / "tomo_CorrelationLines.star")
     assert optics["rlnImagePixelSize"].tolist() == [10.0]
 
 
