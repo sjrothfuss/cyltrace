@@ -37,6 +37,7 @@ session has neither, and the repo is at `/home/user/cyltrace`.
   - `io/mrc.py` — MRC volumes as lattices in nm, Å in the header (`read_mrc_lattice`, `write_mrc_lattice`)
   - `io/star.py` — traced lines as a RELION-style STAR file (`write_lines_star`)
   - `correlate.py` — step 1 cylinder correlation (`cylinder_correlation`, `CylinderTemplate`, Amira-compatible orientations)
+  - `downsample.py` — averages volumes to a coarser voxel size before correlation; `InputGrid` maps lines back to the input's grid
   - `wedge_estimate.py` — tilt axis / elevation / angles from a tomogram's power spectrum
   - `wedge.py` — missing-wedge models (solid, slice-wise via torch-fourier-slice), tilt-angle reading
   - `trace.py` — step 2 tracer (`trace_lines`, `TraceParameters`, `lines_to_spatial_graph`, `lines_to_label_volume`)

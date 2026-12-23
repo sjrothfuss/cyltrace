@@ -350,6 +350,18 @@ default (since 2026-11-24) unless `--tilt-angles` (→ slices) or `--tilt-range`
 
   Tiling doesn't change the share much: each tile is itself a large block.
   Downsampling saves far more for microtubules (to-do 9).
+- **Speed:** downsampling before correlation — *done* (2026-12-23,
+  `cyltrace.downsample`; 25 Å by default for `--species microtubule`, as in
+  SJR's Amira workflow). Coarse voxels are overlap-weighted means of the input,
+  which allows any factor with cubic voxels. TeamTomo's `torch-fourier-rescale`
+  was compared and not used: it rounds the shape per axis (slightly
+  anisotropic voxels; 2.4995-2.5043 nm on the synapse crop) and needs the whole
+  volume's FFT. On that crop (deconvolved full-resolution tomogram, 1.32 ->
+  2.5 nm, solid ±60° wedge, Amira's thresholds) both recover Amira's 7 lines
+  (FNR at 5 nm: 0.6 % averaging, 0.5 % Fourier). Both also trace 4-5 lines
+  Amira did not (FPR 35 / 31 %), as deconvolution raises the CC above fixed
+  thresholds. A full 1023 x 1440 x 343 tomogram takes 2.3 s on 16 CPU threads
+  and shrinks 6.8-fold.
 - **Speed/quality:** restricted angular search — *done* (`min_angle_to_z`).
 - **Quality:** missing wedge from the actual tilt angles (`.tlt`/`.mdoc`) as a
   **slice-wise wedge** — *done* (`--wedge slices`).

@@ -19,6 +19,7 @@ from cyltrace.correlate import (
     cylinder_correlation,
     template_half_width,
 )
+from cyltrace.downsample import InputGrid, downsample, downsample_mask
 from cyltrace.io.amira import (
     AmiraLattice,
     orientation_code_table,
@@ -235,6 +236,14 @@ def _add_correlate_advanced(g) -> None:
         help="Process in cubic tiles of this many voxels to bound GPU memory "
         "(default: from free GPU memory; untiled on the CPU)",
     )
+    g.add_argument(
+        "--downsample-to",
+        type=float,
+        metavar="ANGSTROM",
+        help="Pixel size to correlate at, for speed; the traced lines are still "
+        "written on the input's grid. 0 turns it off. Default: 25 with --species "
+        "microtubule, else off",
+    )
 
 
 def _add_wedge_parser(sub) -> None:
@@ -407,10 +416,7 @@ def _in_nm(lattice: AmiraLattice, path: str, angpix: float | None) -> AmiraLatti
             )
         nm = float(voxel[0]) * scale / 10
         origin = lattice.origin / voxel
-    lo = origin * nm
-    hi = lo + (np.array(lattice.shape_xyz) - 1) * nm
-    bbox = tuple(float(v) for pair in zip(lo, hi) for v in pair)
-    return AmiraLattice(lattice.data, bbox, "nm")
+    return _on_grid(lattice.data, origin * nm, nm)
 
 
 def _pixel_size_note(lattice: AmiraLattice, angpix: float | None) -> str:
@@ -465,6 +471,32 @@ def _check_template_fits(template: CylinderTemplate, nm_per_voxel: float, shape)
             f"nm, in any orientation), larger than {smallest}; shorten "
             "--length, or use a larger volume"
         )
+
+
+# Automatic downsampling is skipped below this factor: it would save at most half
+# of the voxels.
+_MIN_AUTO_DOWNSAMPLING = 1.25
+
+
+def _downsampling_factor(args, nm_per_voxel: float) -> float:
+    """Coarse / input voxel size from ``--downsample-to`` or the ``--species``
+    preset; 1 for none. Never upsamples."""
+    if args.downsample_to is not None:
+        if args.downsample_to < 0:
+            raise SystemExit(
+                f"error: --downsample-to must be >= 0, got {args.downsample_to:g}"
+            )
+        return max(1.0, args.downsample_to / 10 / nm_per_voxel)
+    target = SPECIES_PRESETS[args.species].downsample_to if args.species else None
+    factor = target / nm_per_voxel if target else 1.0
+    return factor if factor >= _MIN_AUTO_DOWNSAMPLING else 1.0
+
+
+def _on_grid(data: np.ndarray, first: np.ndarray, nm: float) -> AmiraLattice:
+    """``data`` as a lattice in nm: voxel 0 centred at ``first`` ``(x, y, z)``."""
+    last = first + (np.array(data.shape[::-1]) - 1) * nm
+    bbox = tuple(float(v) for pair in zip(first, last) for v in pair)
+    return AmiraLattice(data, bbox, "nm")
 
 
 def _read_exclusion_mask(path: str, shape) -> np.ndarray:
@@ -565,13 +597,13 @@ def _run_correlate(args) -> int:
     return 0
 
 
-def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
+def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
     """Correlate and write the fields. Fills ``args.output_prefix`` and unset
     template options (``--species`` preset or defaults) in place.
 
     Returns:
         The correlation and orientation-code lattices, in nm (``run`` traces
-        them directly).
+        them directly), and the input's grid if it was downsampled, else None.
     """
     image = _in_nm(_read_volume(args.input), args.input, args.angpix)
     voxel = image.voxel_size
@@ -599,7 +631,12 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         inner_radius=args.inner_radius,
         contrast=args.contrast,
     )
-    _check_template_fits(template, float(voxel[0]), image.data.shape)
+    nm = float(voxel[0])
+    factor = _downsampling_factor(args, nm)
+    grid = InputGrid(image.data.shape, factor) if factor > 1 else None
+    _check_template_fits(
+        template, nm * factor, grid.coarse_shape if grid else image.data.shape
+    )
     devices = _devices(args.device)
     exclude = None
     if args.mask:
@@ -608,6 +645,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
             f"Mask {args.mask}: {exclude.mean():.1%} of voxels excluded",
             file=sys.stderr,
         )
+    # Before downsampling: the estimate is validated on full reconstructions.
     wedge = _correlate_wedge(args, image.data, devices[0])
     print(
         f"Volume {image.shape_xyz} (x, y, z), "
@@ -619,6 +657,13 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         file=sys.stderr,
     )  # fmt: skip
     start = time.time()
+    if grid:
+        first = image.origin + grid.to_input(np.zeros(3)) * nm
+        nm *= factor
+        image = _on_grid(downsample(image.data, factor, devices[0]), first, nm)
+        if exclude is not None:
+            exclude = downsample_mask(exclude, factor, devices[0])
+        print(f"Correlating at {nm * 10:.4g} A per voxel", file=sys.stderr)
     from tqdm import tqdm
 
     # disable=None: no bar unless stderr is a terminal (keeps logs clean).
@@ -639,7 +684,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         result = cylinder_correlation(
             image.data,
             template,
-            float(voxel[0]),
+            nm,
             angular_sampling=args.angular_sampling,
             min_angle_to_z=args.min_angle_to_z,
             wedge=wedge,
@@ -660,8 +705,9 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
     cc_lattice = AmiraLattice(cc, image.bounding_box, image.units)
     codes_lattice = AmiraLattice(codes, image.bounding_box, image.units)
     written = [f"{prefix}_CorrelationField.mrc", f"{prefix}_OrientationField.mrc"]
-    write_mrc_lattice(written[0], cc_lattice)
-    write_mrc_lattice(written[1], codes_lattice)
+    label = grid.to_label() if grid else None  # for a later 'cyltrace trace'
+    write_mrc_lattice(written[0], cc_lattice, label)
+    write_mrc_lattice(written[1], codes_lattice, label)
     if args.amira:
         written += [f"{prefix}_CorrelationField.am", f"{prefix}_OrientationField.am"]
         write_lattice(written[2], cc_lattice)
@@ -672,7 +718,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
         + ", ".join(written),
         file=sys.stderr,
     )
-    return cc_lattice, codes_lattice
+    return cc_lattice, codes_lattice, grid
 
 
 def _add_trace_parser(sub) -> None:
@@ -784,8 +830,8 @@ def _add_run_parser(sub) -> None:
 
 def _run_run(args) -> int:
     """``cyltrace run``: correlate, then trace the fields in memory (in nm)."""
-    corr, orient = _correlate(args)
-    return _trace(args, corr, orient)  # args.output_prefix set by _correlate
+    corr, orient, grid = _correlate(args)
+    return _trace(args, corr, orient, grid)  # args.output_prefix set by _correlate
 
 
 def _read_field(path: str) -> AmiraLattice:
@@ -809,6 +855,25 @@ def _read_field(path: str) -> AmiraLattice:
         raise SystemExit(f"error: {err}") from None
 
 
+def _read_input_grid(path: str, shape) -> InputGrid | None:
+    """The grid recorded in a downsampled field's header, or None."""
+    if Path(path).suffix.lower() == ".am":
+        return None
+    import mrcfile
+
+    with mrcfile.open(path, permissive=True, header_only=True) as mrc:
+        found = [InputGrid.from_label(text) for text in mrc.get_labels()]
+    grid = next((g for g in found if g), None)
+    if grid and grid.coarse_shape != tuple(shape):
+        print(
+            f"warning: {path} was cropped or resampled after 'cyltrace "
+            "correlate'; the lines are written on its own grid",
+            file=sys.stderr,
+        )
+        return None
+    return grid
+
+
 def _run_trace(args) -> int:
     """``cyltrace trace``. Fills ``args.output_prefix`` in place."""
     corr = _in_nm(_read_field(args.correlation), args.correlation, args.angpix)
@@ -822,12 +887,16 @@ def _run_trace(args) -> int:
         stem = Path(args.correlation).with_suffix("").name
         stem = stem.removesuffix("_CorrelationField")
         args.output_prefix = str(Path(args.correlation).with_name(stem))
-    return _trace(args, corr, orient)
+    grid = _read_input_grid(args.correlation, corr.data.shape)
+    return _trace(args, corr, orient, grid)
 
 
-def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
+def _trace(
+    args, corr: AmiraLattice, orient: AmiraLattice, grid: InputGrid | None = None
+) -> int:
     """Trace lines through the fields (lattices in nm) and write them under
-    ``args.output_prefix``. Fills unset tracing options (``--species`` preset
+    ``args.output_prefix``, on the input's ``grid`` if the fields were
+    downsampled. Fills unset tracing options (``--species`` preset
     or defaults) and unset thresholds (80 % / 70 % of the correlation maximum)
     in place."""
     if corr.data.shape != orient.data.shape:
@@ -904,16 +973,23 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
         raise SystemExit(f"error: {err}") from None
     finally:
         finish()
+    # From here on: the grid the lines are written on.
+    nm, origin, shape = float(voxel[0]), corr.origin, corr.data.shape
+    if grid:
+        lines = grid.lines_to_input(lines)
+        nm /= grid.factor
+        origin = origin - grid.to_input(np.zeros(3)) * nm
+        shape = grid.shape
     prefix = f"{args.output_prefix}_CorrelationLines"
-    pixel_size = float(voxel[0]) * 10  # nm -> Angstrom
+    pixel_size = nm * 10  # nm -> Angstrom
     written = []
     if args.amira:  # first: the full-resolution result survives any later error
-        graph = lines_to_spatial_graph(lines, corr.origin, float(voxel[0]), corr.units)
+        graph = lines_to_spatial_graph(lines, origin, nm, corr.units)
         write_spatial_graph(f"{prefix}.am", graph)
         written.append(f"{prefix}.am")
     write_lines_star(f"{prefix}.star", lines, pixel_size)
     written.append(f"{prefix}.star")
-    total = sum(line.length(float(voxel[0])) for line in lines)
+    total = sum(line.length(nm) for line in lines)
     print(
         f"Traced {len(lines)} lines, total length {total:.4g} nm, "
         f"in {time.time() - start:.1f} s",
@@ -928,7 +1004,7 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
             file=sys.stderr,
         )
     try:
-        labels = lines_to_label_volume(lines, corr.data.shape)
+        labels = lines_to_label_volume(lines, shape)
     except ValueError as err:
         if "too many filaments" in str(err):
             raise SystemExit(
@@ -937,9 +1013,7 @@ def _trace(args, corr: AmiraLattice, orient: AmiraLattice) -> int:
                 f"{prefix}.mrc"
             ) from None
         raise
-    write_mrc_lattice(
-        f"{prefix}.mrc", AmiraLattice(labels, corr.bounding_box, corr.units)
-    )
+    write_mrc_lattice(f"{prefix}.mrc", _on_grid(labels, origin, nm))
     written.append(f"{prefix}.mrc")
     print("-> " + ", ".join(written), file=sys.stderr)
     return 0

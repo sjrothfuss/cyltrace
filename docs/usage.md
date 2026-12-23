@@ -105,6 +105,13 @@ it, is an error. Main options:
   IMOD's header flag if present (IMOD 4.8.24 and later writes signed bytes),
   otherwise signed only if the header minimum is negative. The log says which
   reading was used and why, with a warning when the header gives no clue.
+- `--downsample-to Å`: pixel size to correlate at, for speed. With `--species
+  microtubule` it is 25 by default (skipped if the input's pixel size is above
+  20 Å); otherwise it is off, and 0 turns it off. The correlation and
+  orientation fields have the coarser pixel size, but the traced lines are
+  written on the input's grid, so they overlay it directly. The missing wedge
+  is estimated before downsampling. A `--mask` covers every coarse voxel it
+  touches. Never upsamples.
 - Large volumes are tiled to fit GPU memory (`--tile-size` to override);
   results do not depend on tiling.
 
@@ -134,17 +141,22 @@ which re-traces each filament from many seeds: set it.
 `<prefix>_CorrelationLines.star` is a RELION-style STAR file with one row per
 line point, each line's points in order: `rlnHelicalTubeID` (the line's
 number, from 1 in the order traced), `rlnCoordinateX/Y/Z` (voxels of the
-correlation field, from 0), `rlnHelicalTrackLengthAngst` (distance along the
+tomogram, from 0; fractional if it was downsampled for the correlation), `rlnHelicalTrackLengthAngst` (distance along the
 line from its first point, Å) and `cylContinuationQuality`. The optics block
 holds the voxel size (`rlnImagePixelSize`, Å).
 
 `<prefix>_CorrelationLines.mrc` holds the same centerlines as an
 instance-label volume, like Amira's *Convert Geometry to Label*: uint16, on
-the correlation field's grid (voxel size and origin in Å), one-voxel
+the tomogram's grid (voxel size and origin in Å), one-voxel
 26-connected lines, label n = line n of the STAR file (edge n − 1 of the
 `--amira` spatial graph), 0 = background. Where lines cross, the line traced
 first keeps the voxel. With more than 65 535 lines the STAR file is still
 written, but the mask is not, and the command ends with an error.
+
+If the fields were downsampled, `correlate` records the tomogram's grid in
+their MRC headers and `trace` writes the lines on it. Fields without that
+record (Amira's, `.am` files, or MRCs rewritten by another program) give lines
+on the fields' own grid; the header origins still place them correctly.
 
 ## Python
 

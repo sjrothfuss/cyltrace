@@ -125,14 +125,10 @@ asked.
    milliseconds per template isn't worth it; downsampling, #9, is the better
    route). The same session can time the dropped halo on unsplit axes (a93720c
    vs 5f54f9f).
-9. **Add downsampling to cyltrace.** Microtubules only need ~2.5 nm voxels
-   (SJR's Amira workflow resamples 1.32 -> 2.5 nm before correlating); cyltrace
-   needs the user to do that beforehand. At 2.5 nm a 1.32 nm tomogram has ~1/7 of
-   the voxels. To decide: the option (e.g. a target pixel size) and
-   whether `--species microtubule` sets it; the method (check TeamTomo first);
-   how `--mask` is resampled; whether the wedge is estimated before or after;
-   and whether the fields, STAR coordinates and instance mask are written on
-   the input's grid or the downsampled one.
+9. ~~Add downsampling to cyltrace~~ — done 2026-12-23 (`downsample.py`,
+   `--downsample-to`; see [algorithm_notes.md](algorithm_notes.md)). Still to do
+   on the GPU server: time `cyltrace run --species microtubule` on a full
+   tomogram with and without it.
 
 ## Output-format plan (discussed 2026-11-19)
 

@@ -26,6 +26,8 @@ class SpeciesPreset:
         min_step: Minimum step as a fraction of ``cone_length``.
         min_distance: Exclusion radius around traced lines, nm.
         min_length: Minimum line length, nm.
+        downsample_to: Voxel size to correlate at, nm, if the input's is
+            finer; None to use the input's.
     """
 
     length: float
@@ -37,6 +39,7 @@ class SpeciesPreset:
     min_step: float
     min_distance: float
     min_length: float
+    downsample_to: float | None = None
 
     #: Fields that are lengths (nm) and need converting to the input's units.
     LENGTHS = (
@@ -50,12 +53,13 @@ class SpeciesPreset:
     )
 
     def in_units(self, nm_per_unit: float) -> dict[str, float]:
-        """All fields, with lengths converted from nm to a unit of
+        """The template and tracing fields, with lengths converted from nm to a unit of
         ``nm_per_unit`` nm (e.g. 0.1 for Angstrom)."""
         return {
             f.name: getattr(self, f.name)
             / (nm_per_unit if f.name in self.LENGTHS else 1)
             for f in fields(self)
+            if f.name != "downsample_to"
         }
 
 
@@ -81,5 +85,6 @@ SPECIES_PRESETS = {
         min_step=0.1,
         min_distance=25,
         min_length=360,
+        downsample_to=2.5,
     ),
 }

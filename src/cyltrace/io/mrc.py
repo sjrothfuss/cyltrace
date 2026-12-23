@@ -105,7 +105,9 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
     return AmiraLattice(data, tuple(bbox), "nm")
 
 
-def write_mrc_lattice(path: str | Path, lattice: AmiraLattice) -> None:
+def write_mrc_lattice(
+    path: str | Path, lattice: AmiraLattice, label: str | None = None
+) -> None:
     """Write a 3-D lattice as MRC, with voxel size and origin in Angstrom.
 
     Lattice coordinates are converted from ``lattice.units`` (nm, um, Angstrom).
@@ -115,6 +117,8 @@ def write_mrc_lattice(path: str | Path, lattice: AmiraLattice) -> None:
     Data types: ``uint8`` is stored as 16-bit (MRC mode 0 has no unsigned
     byte), ``float64`` as ``float32``; ``int8``, ``int16``, ``uint16`` and
     ``float32`` as they are. Other types are an error.
+
+    ``label`` is added to the header's text labels (at most 80 characters).
     """
     import mrcfile
 
@@ -140,3 +144,5 @@ def write_mrc_lattice(path: str | Path, lattice: AmiraLattice) -> None:
         mrc.voxel_size = tuple(float(v) * scale for v in lattice.voxel_size)
         # Origin = centre of voxel 0, as read_mrc_lattice reads it.
         mrc.header.origin = tuple(float(o) * scale for o in lattice.origin)
+        if label is not None:
+            mrc.add_label(label)
