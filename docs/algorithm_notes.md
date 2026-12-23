@@ -327,10 +327,26 @@ default (since 2026-11-24) unless `--tilt-angles` (→ slices) or `--tilt-range`
 
 - **Speed:** multi-GPU correlation — *done* (orientations or tiles split
   across devices; tiles sized automatically to free GPU memory).
-- **Speed:** cache cylinder templates — *not needed as a separate cache*:
-  rasterizing one template on the GPU costs a few ms, vs ~0.1 s of FFT work
-  per orientation on a 90 M-voxel block; wedge weights are computed once per
-  device. Revisit if template construction becomes expensive.
+- **Speed:** cache cylinder templates — *not done; open for microtubules*.
+  Each template is built, used once and discarded; wedge weights are kept only
+  within one work item (a tile, or a share of the orientations), so every tile
+  rebuilds both. A cache therefore helps only when templates repeat: across
+  the tiles of a large volume, or across tomograms with the same template,
+  voxel size and wedge (rare with `--wedge estimate`). Cost of one
+  slice-wise-wedge template vs correlating one orientation, on a **CPU**
+  (4 cores, 2026-12-23; GPU ratios may differ), share for 90 M voxels
+  extrapolated from a 256³ block:
+
+  | Preset, voxel size | Template | Share of time (90 M voxels) | All 843 templates |
+  | --- | --- | --- | --- |
+  | actin, 1.32 nm | 12 ms | ~1 % | 0.2 GB |
+  | microtubule, 1.32 nm | 1.0–1.1 s | ~35 % | 6 GB |
+  | microtubule, 1.0 nm | 2.6 s | — | 13.6 GB |
+
+  Smaller voxels leave the ratio about the same (template and tomogram grow
+  alike) but force tiling, where a cache pays off. The earlier "a few ms on
+  the GPU" holds at most for small templates without a wedge. GPU timing: see
+  the to-do in [code_review.md](code_review.md).
 - **Speed/quality:** restricted angular search — *done* (`min_angle_to_z`).
 - **Quality:** missing wedge from the actual tilt angles (`.tlt`/`.mdoc`) as a
   **slice-wise wedge** — *done* (`--wedge slices`).

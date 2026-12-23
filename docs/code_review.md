@@ -116,6 +116,18 @@ asked.
    on a tomogram with uneven contrast. On Rigort's expert-annotated actin
    sub-volume VolTrac reached 70 % / 59 % (predictions matching experts /
    experts found) vs 79 % / 60 % for Rigort's algorithm.
+8. **Time microtubule template construction (GPU server).** On a CPU,
+   building the wedge-corrected microtubule templates took about a third of
+   the correlation time at 1.32 nm voxels (actin: ~1 %; table in
+   [algorithm_notes.md](algorithm_notes.md), "Planned deviations"). Time
+   `_TemplateMaker` against the rest of `_correlate_block` for the
+   microtubule preset with a slice-wise wedge, at 1.32 and 1.0 nm voxels (the
+   latter is tiled on 11 GB GPUs). If templates are a real share, first make
+   them cheaper to build (this also helps untiled runs), e.g. by not
+   supersampling the whole box. Only if tiled runs are still slow, keep
+   templates in CPU memory between tiles (~14 GB at 1.0 nm). The same runs
+   give the speedup from dropping the halo on unsplit axes (a93720c vs
+   5f54f9f).
 
 ## Output-format plan (discussed 2026-11-19)
 
