@@ -333,7 +333,7 @@ default (since 2026-11-24) unless `--tilt-angles` (→ slices) or `--tilt-range`
 
 - **Speed:** multi-GPU correlation — *done* (orientations or tiles split
   across devices; tiles sized automatically to free GPU memory).
-- **Speed:** cache cylinder templates — *probably dropped; pending a GPU check*
+- **Speed:** cache cylinder templates — *dropped: 2-5 % of the time on a GPU*
   (to-do 8 in [code_review.md](code_review.md)). Each template is built, used
   once and discarded, so every tile rebuilds them. A cache helps only when
   templates repeat (across tiles, or tomograms with the same template, voxel

@@ -88,15 +88,11 @@ asked.
    comparison runs on that machine: check orientation (y flips have bitten
    before), label values and that the volume is usable. Voxel-for-voxel
    agreement with Amira is not required.
-5. **Time tracing on GPU vs CPU (GPU server).** `trace` (and the trace half
-   of `run`) now defaults to the first GPU, but the tracer synchronizes with
-   the GPU at every step (per-candidate-cone work is small), so the CPU may
-   well be faster. Time `cyltrace trace` with `--device 0` and `--device -1`
-   on a reference dataset; if the CPU wins, make it `trace`'s default (keep
-   GPUs as `correlate`'s default).
-6. **First real end-to-end `cyltrace run` on the GPU server.** Device
-   handling was tested only with a simulated GPU count, and `--species`
-   presets only on small synthetic volumes. Threshold defaults: see #10.
+5. ~~Time tracing on GPU vs CPU~~ — done 2026-12-23: GPU 6.2 s vs CPU 8.2 s
+   (synapse, 540 x 760 x 181) and 3.2 vs 3.8 s (P74), identical line counts
+   and lengths. The GPU stays the default.
+6. ~~First real end-to-end `cyltrace run` on the GPU server~~ — done
+   2026-12-23 (results below). Threshold defaults: see #10.
 7. **Investigate a relative stopping threshold.** VolTrac (Rusu et al. 2012,
    *J. Struct. Biol.* 178:121–128, doi:10.1016/j.jsb.2012.03.001; in
    Situs/Sculptor) traces actin in cryo-ET without a precomputed correlation
@@ -114,23 +110,44 @@ asked.
    on a tomogram with uneven contrast. On Rigort's expert-annotated actin
    sub-volume VolTrac reached 70 % / 59 % (predictions matching experts /
    experts found) vs 79 % / 60 % for Rigort's algorithm.
-8. **Quick GPU check, then probably drop template caching.** On a CPU,
-   building templates is ~6 % of the correlation time for microtubules at
-   2.5 nm voxels (93 M voxels) and ~1-2 % (estimate) for actin at ~1 nm, tiled
-   or not (table in [algorithm_notes.md](algorithm_notes.md), "Planned
-   deviations"). Confirm with one short GPU timing of each case. Unless
-   templates take more than ~10 %, drop caching (SJR, 2026-12-23: saving
-   milliseconds per template isn't worth it; downsampling, #9, is the better
-   route). The same session can time the dropped halo on unsplit axes (a93720c
-   vs 5f54f9f).
+8. ~~Template caching~~ — dropped. On an RTX 2080 Ti building templates is
+   4.9 % of the correlation time for microtubules at 25 Å and 2.3 % for actin
+   at 10 Å, below the ~10 % that would justify a cache.
 9. ~~Add downsampling to cyltrace~~ — done 2026-12-23 (`downsample.py`,
-   `--downsample-to`; see [algorithm_notes.md](algorithm_notes.md)). Still to do
-   on the GPU server: time `cyltrace run --species microtubule` on a full
-   tomogram with and without it.
-
+   `--downsample-to`; see [algorithm_notes.md](algorithm_notes.md)); GPU
+   timing below.
 10. **Set default thresholds.** The current 80 % / 70 % of the field's maximum
     is too strict for microtubules and segmentations. Not decided (SJR,
     2026-12-23); evidence and suggestion in "Default thresholds" below.
+
+## GPU validation (2026-12-23, RTX 2080 Ti, branch at a5cc738)
+
+- All 8 GPU tests pass, including the 5 Amira comparisons; 164 non-GPU tests
+  pass.
+- P74 and P58 easymode maps, all 843 orientations: max CC 0.893 and 0.896 (no
+  CC > 1); 37 and 28 lines, the same as the 2026-11-30 trial with its
+  hand-set `--threshold 0.1` (0 % extra, 0 % missed).
+- Full synapse tomogram (1023 x 1440 x 343, 13.2 Å), `run --species
+  microtubule`: 1 min 48 s on one GPU, 1 min 5 s on two, identical output.
+- Downsampling, `correlate` with 97 orientations: 23 s with, 183 s without.
+- No halo on unsplit axes (a93720c vs 5f54f9f), 264 x 884 x 884 voxels: 4 tiles
+  and 15.8 s vs 8 tiles and 31.3 s; largest CC difference 1.5e-8.
+- Accuracy of that full run (70 / 55, estimated wedge) against Amira's 7 lines
+  on the synapse crop, within 7.5 nm: each Amira line is found, at most 2 %
+  of any one missed. It also traces more in that region: of our lines clipped
+  to the crop, 32 % of the length is extra counting those with >= 360 nm inside
+  it (46 % counting all; Amira saw only the crop).
+- Where extra lines come from, same crop and thresholds, 0-0.1 % missed in all:
+
+  | Input | Wedge | Lines | Extra |
+  | --- | --- | --- | --- |
+  | Amira's input | Amira's (solid +/-60 deg) | 7 | 1 % |
+  | Amira's input | tilt slices | 8 | 10 % |
+  | our downsampled crop | Amira's | 8 | 10 % |
+  | our downsampled crop | tilt slices | 9 | 18 % |
+
+  The slice-wise wedge and our downsampled input each raise the maximum CC a
+  little (byte 126 to 131-140), so more passes fixed thresholds: part of #10.
 
 ## Default thresholds (notes of 2026-12-23, undecided)
 
@@ -177,8 +194,7 @@ The maximum is a single voxel, which a gold bead or wedge streak can inflate.
 
 **Before deciding**
 - Repeat on 2-3 other microtubule tomograms already traced by hand.
-- Repeat on the synapse tomogram that looks like the original reconstruction
-  (not yet opened):
+- Repeat on the original synapse reconstruction (IMOD, binned by 2):
   `/data/Rong_Sun/processed/Isonet_correction/Synapse_tomo2/Tomograms/0615D166YP12_bin2.rec`.
   The deconvolved copy was used so far. The reference crop starts at voxel
   (x, y, z) = (638, 0, 36) of that copy. This also re-checks the ~8 % threshold
