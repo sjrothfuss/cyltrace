@@ -96,10 +96,7 @@ asked.
    GPUs as `correlate`'s default).
 6. **First real end-to-end `cyltrace run` on the GPU server.** Device
    handling was tested only with a simulated GPU count, and `--species`
-   presets only on small synthetic volumes. Also check whether the 80 % /
-   70 % threshold defaults (relative to the field's single brightest voxel)
-   behave on real data; a high percentile would resist outliers. On the synapse
-   microtubule crop (CPU, 2026-12-23) they missed 27 % of Amira's line length.
+   presets only on small synthetic volumes. Threshold defaults: see #10.
 7. **Investigate a relative stopping threshold.** VolTrac (Rusu et al. 2012,
    *J. Struct. Biol.* 178:121–128, doi:10.1016/j.jsb.2012.03.001; in
    Situs/Sculptor) traces actin in cryo-ET without a precomputed correlation
@@ -130,6 +127,63 @@ asked.
    `--downsample-to`; see [algorithm_notes.md](algorithm_notes.md)). Still to do
    on the GPU server: time `cyltrace run --species microtubule` on a full
    tomogram with and without it.
+
+10. **Set default thresholds.** The current 80 % / 70 % of the field's maximum
+    is too strict for microtubules and segmentations. Not decided (SJR,
+    2026-12-23); evidence and suggestion in "Default thresholds" below.
+
+## Default thresholds (notes of 2026-12-23, undecided)
+
+`--min-seed` / `--min-continuation` as a percentage of the field's maximum
+byte. Tested by tracing the reference fields with Amira's other parameters and
+matching to Amira's lines ("missed" = FNR, "extra" = FPR; within 2 voxels, or
+7.5 nm for the deconvolved crop).
+
+**Suggestion:** stay relative to the maximum, but by filament and input
+(`--species`, and `--contrast` bright = segmentation, dark = tomogram):
+
+| Input | Seed / continuation | Basis |
+| --- | --- | --- |
+| microtubule, tomogram | 55 / 40 | table below |
+| actin, segmentation | 50 / 40 | SJR's Amira script; p26 used 106 / 90 = 50 / 42 % |
+| actin, tomogram | 80 / 70 (as now) | SJR's Amira script; no reference lines |
+| no `--species` | 80 / 70 (as now) | - |
+
+| Dataset | max | 80 / 70: missed / extra | suggested: missed / extra |
+| --- | --- | --- | --- |
+| tutorial | 124 | 77 / 0 % | 5 / 1 % |
+| tutorial, wedge | 124 | 53 / 0 % | 3 / 0 % |
+| synapse p12 | 126 | 32 / 0 % | 0 / 1 % |
+| synapse p12, deconvolved, at 25 Å | 158 | 27 / 0 % | 0 / 1 % |
+| easymode actin p26 | 212 | 88 / 17 % | 1 / 44 % (extra not meaningful: Amira traced a masked field) |
+
+**Alternatives considered**
+- Absolute values (70 / 55): 12 lines instead of 7 on the deconvolved crop.
+- A high percentile: depends on how much of the volume is filament, so it
+  changes with cropping.
+- Background-based (median + ~8 MAD of the nonzero field): 68-70 on the three
+  Amira microtubule fields, but no use on the mostly empty p26 (its 106 is only
+  3 MAD up).
+
+**Low-CC warning.** A relative threshold always finds something. Searching the
+dark-filament references for bright microtubules (none exist) gave a maximum CC
+of 0.28 (tutorial, wedge) and 0.39 (synapse) vs 0.49 for the real ones, and
+2-3 false lines at 55 / 40 % of the real maximum. Suggestion: warn when the
+maximum CC is below ~0.4.
+
+**Limits.** The four microtubule rows are two tomograms. The reference lines
+came from SJR's thresholds (about 55 / 36-44 %), so this is partly circular.
+The maximum is a single voxel, which a gold bead or wedge streak can inflate.
+
+**Before deciding**
+- Repeat on 2-3 other microtubule tomograms already traced by hand.
+- Repeat on the synapse tomogram that looks like the original reconstruction
+  (not yet opened):
+  `/data/Rong_Sun/processed/Isonet_correction/Synapse_tomo2/Tomograms/0615D166YP12_bin2.rec`.
+  The deconvolved copy was used so far. The reference crop starts at voxel
+  (x, y, z) = (638, 0, 36) of that copy. This also re-checks the ~8 % threshold
+  shift from downsampling (algorithm_notes.md).
+- Find reference lines for actin traced directly in a tomogram.
 
 ## Output-format plan (discussed 2026-11-19)
 
