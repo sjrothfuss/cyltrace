@@ -165,6 +165,21 @@ def test_parameters_nested_and_quoted(tmp_path):
     assert params["BoundingBox"] == [1, 1, 2, 2, 3, 3]
 
 
+def test_crlf_header_with_binary_data(tmp_path):
+    # Explicit bytes, so this covers Windows line endings on every OS.
+    header = (
+        "# AmiraMesh BINARY-LITTLE-ENDIAN 3.0\n\ndefine Lattice 6 1 1\n\n"
+        'Parameters {\n    Log "two\nlines",\n    BoundingBox 0 5 0 0 0 0\n}\n\n'
+        "Lattice { byte Data } @1\n\n# Data section follows\n@1\n"
+    ).replace("\n", "\r\n")
+    payload = b"\r\n\x01\r\n\x02"  # CRLF bytes in the data must survive
+    (tmp_path / "crlf.am").write_bytes(header.encode() + payload + b"\r\n")
+    mesh = read_amiramesh(tmp_path / "crlf.am")
+    assert mesh.parameters["Log"] == "two\nlines"
+    assert mesh.parameters["BoundingBox"] == [0, 5, 0, 0, 0, 0]
+    assert mesh.fields["Data"].tobytes() == payload
+
+
 def test_compressed_data_rejected(tmp_path):
     text = (
         "# AmiraMesh BINARY-LITTLE-ENDIAN 3.0\n\ndefine Lattice 2 2 2\n\n"

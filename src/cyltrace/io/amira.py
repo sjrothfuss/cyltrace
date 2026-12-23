@@ -85,7 +85,8 @@ def read_amiramesh(path: str | Path) -> AmiraMesh:
     marker = raw.find(_DATA_MARKER)
     if marker < 0:
         raise ValueError(f"{path}: no '{_DATA_MARKER.decode()}' line found")
-    header = raw[:marker].decode("latin-1")
+    # Header text only: data offsets below always refer to the raw bytes.
+    header = raw[:marker].decode("latin-1").replace("\r\n", "\n")
 
     defines = {
         name: tuple(int(n) for n in dims.split())
@@ -503,7 +504,8 @@ def write_spatial_graph(path: str | Path, graph: SpatialGraph) -> None:
         lines.extend(" ".join(fmt % v for v in row) for row in rows)
         lines.append("")
 
-    Path(path).write_text("\n".join(lines) + "\n", encoding="latin-1")
+    text = "\n".join(lines) + "\n"
+    Path(path).write_text(text, encoding="latin-1", newline="\n")
 
 
 # ---------------------------------------------------------------------------
