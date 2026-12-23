@@ -357,10 +357,21 @@ default (since 2026-11-24) unless `--tilt-angles` (→ slices) or `--tilt-range`
   was compared and not used: it rounds the shape per axis (slightly
   anisotropic voxels; 2.4995-2.5043 nm on the synapse crop) and needs the whole
   volume's FFT. On that crop (deconvolved full-resolution tomogram, 1.32 ->
-  2.5 nm, solid ±60° wedge, Amira's thresholds) both recover Amira's 7 lines
-  (FNR at 5 nm: 0.6 % averaging, 0.5 % Fourier). Both also trace 4-5 lines
-  Amira did not (FPR 35 / 31 %), as deconvolution raises the CC above fixed
-  thresholds. A full 1023 x 1440 x 343 tomogram takes 2.3 s on 16 CPU threads
+  2.5 nm, solid ±60° wedge) with Amira's thresholds (70 / 55), matching within
+  7.5 nm:
+
+  | | lines | vs full resolution: extra / missed | vs Amira's 7 lines: extra / missed |
+  | --- | --- | --- | --- |
+  | full resolution, 70 / 55 | 9 | - | 18 / 0 % |
+  | averaged, 70 / 55 | 12 | 22 / 3 % | 34 / 0 % |
+  | Fourier, 70 / 55 | 11 | 18 / 3 % | 30 / 0 % |
+  | averaged, 76 / 60 | 9 | 5 / 3 % | 19 / 0 % |
+  | averaged, 85 / 67 | 7 | 0 / 18 % | 0 / 1 % |
+  | averaged, defaults (80 / 70 % of max) | 6 | 0 / 40 % | 0 / 27 % |
+
+  Downsampling averages out noise and raises the CC slightly, so absolute
+  thresholds chosen at full resolution need to go up by ~8 %. One crop only.
+  A full 1023 x 1440 x 343 tomogram takes 2.3 s on 16 CPU threads
   and shrinks 6.8-fold.
 - **Speed/quality:** restricted angular search — *done* (`min_angle_to_z`).
 - **Quality:** missing wedge from the actual tilt angles (`.tlt`/`.mdoc`) as a

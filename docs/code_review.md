@@ -98,7 +98,8 @@ asked.
    handling was tested only with a simulated GPU count, and `--species`
    presets only on small synthetic volumes. Also check whether the 80 % /
    70 % threshold defaults (relative to the field's single brightest voxel)
-   behave on real data; a high percentile would resist outliers.
+   behave on real data; a high percentile would resist outliers. On the synapse
+   microtubule crop (CPU, 2026-12-23) they missed 27 % of Amira's line length.
 7. **Investigate a relative stopping threshold.** VolTrac (Rusu et al. 2012,
    *J. Struct. Biol.* 178:121–128, doi:10.1016/j.jsb.2012.03.001; in
    Situs/Sculptor) traces actin in cryo-ET without a precomputed correlation
