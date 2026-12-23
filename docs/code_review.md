@@ -116,18 +116,23 @@ asked.
    on a tomogram with uneven contrast. On Rigort's expert-annotated actin
    sub-volume VolTrac reached 70 % / 59 % (predictions matching experts /
    experts found) vs 79 % / 60 % for Rigort's algorithm.
-8. **Time microtubule template construction (GPU server).** On a CPU,
-   building the wedge-corrected microtubule templates took about a third of
-   the correlation time at 1.32 nm voxels (actin: ~1 %; table in
-   [algorithm_notes.md](algorithm_notes.md), "Planned deviations"). Time
-   `_TemplateMaker` against the rest of `_correlate_block` for the
-   microtubule preset with a slice-wise wedge, at 1.32 and 1.0 nm voxels (the
-   latter is tiled on 11 GB GPUs). If templates are a real share, first make
-   them cheaper to build (this also helps untiled runs), e.g. by not
-   supersampling the whole box. Only if tiled runs are still slow, keep
-   templates in CPU memory between tiles (~14 GB at 1.0 nm). The same runs
-   give the speedup from dropping the halo on unsplit axes (a93720c vs
-   5f54f9f).
+8. **Quick GPU check, then probably drop template caching.** On a CPU,
+   building templates is ~6 % of the correlation time for microtubules at
+   2.5 nm voxels (93 M voxels) and ~1-2 % (estimate) for actin at ~1 nm, tiled
+   or not (table in [algorithm_notes.md](algorithm_notes.md), "Planned
+   deviations"). Confirm with one short GPU timing of each case. Unless
+   templates take more than ~10 %, drop caching (SJR, 2026-12-23: saving
+   milliseconds per template isn't worth it; downsampling, #9, is the better
+   route). The same session can time the dropped halo on unsplit axes (a93720c
+   vs 5f54f9f).
+9. **Add downsampling to cyltrace.** Microtubules only need ~2.5 nm voxels
+   (SJR's Amira workflow resamples 1.32 -> 2.5 nm before correlating); cyltrace
+   needs the user to do that beforehand. At 2.5 nm a 1.32 nm tomogram has ~1/7 of
+   the voxels. To decide: the option (e.g. a target pixel size) and
+   whether `--species microtubule` sets it; the method (check TeamTomo first);
+   how `--mask` is resampled; whether the wedge is estimated before or after;
+   and whether the fields, STAR coordinates and instance mask are written on
+   the input's grid or the downsampled one.
 
 ## Output-format plan (discussed 2026-11-19)
 
