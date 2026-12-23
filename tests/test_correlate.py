@@ -1,10 +1,12 @@
 import math
+import warnings
 from typing import NamedTuple
 
 import numpy as np
 import pytest
 import torch
 
+from cyltrace import correlate
 from cyltrace.correlate import (
     CylinderTemplate,
     cylinder_correlation,
@@ -134,6 +136,47 @@ def test_constant_region_has_zero_correlation():
     # Masks (reach <= 11 voxels) centred at x = 19, 20 see only the constant part.
     assert np.all(res.correlation[:, :, 19:21] == 0)
     assert np.all(res.correlation[:, :, 45:55] != 0)
+
+
+def sparse_volume(shape=(64, 96, 96)):
+    """A bright tube (values up to 254) and a faint speck in an empty volume."""
+    vol = np.zeros(shape)
+    vol[12:52, 28:76, 20:76] = 254 * tube_volume((1, 1, 0))
+    vol[5, 5, 5] = 1
+    return vol
+
+
+@pytest.mark.parametrize("scale", [1.0, 1 / 254, 1e4])
+def test_sparse_volume_correlation_is_bounded_and_scale_free(scale):
+    vol = sparse_volume()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = cylinder_correlation(vol * scale, MT, 1.0, angular_sampling=30)
+        ref = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    assert res.correlation.max() <= 1.001
+    np.testing.assert_allclose(res.correlation, ref.correlation, atol=1e-3)
+    # Masks reach <= 11 voxels, so these see only empty volume.
+    assert np.all(res.correlation[20:, :, 87:90] == 0)
+    peak = np.unravel_index(res.correlation.argmax(), vol.shape)
+    assert vol[tuple(slice(p - 4, p + 5) for p in peak)].any()
+
+
+def test_default_std_threshold_is_one_percent_of_volume_std():
+    vol = tube_volume((1, 0, 0)) + 1e-3 * tube_volume((0, 1, 0), noise=1.0)
+    default = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    explicit = cylinder_correlation(
+        vol, MT, 1.0, angular_sampling=30, std_threshold=0.01 * vol.std()
+    )
+    np.testing.assert_array_equal(default.correlation, explicit.correlation)
+
+
+def test_warns_when_correlation_exceeds_one(monkeypatch):
+    def too_large(block, axes, *_):
+        return torch.full(block.shape, 1.5), torch.zeros(block.shape, dtype=torch.int32)
+
+    monkeypatch.setattr(correlate, "_correlate_block", too_large)
+    with pytest.warns(UserWarning, match="maximum correlation is 1.500"):
+        cylinder_correlation(tube_volume((1, 0, 0)), MT, 1.0, angular_sampling=30)
 
 
 def test_tiling_does_not_change_result():

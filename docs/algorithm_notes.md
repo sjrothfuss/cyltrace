@@ -84,7 +84,13 @@ are at that floor (p26) or near it (p74).
   within 12 voxels of a face vs 0.5 inside; mean-, zero-, mirror- and
   end-padding are worse). We use periodic; values within half a template of
   the border are unreliable in both (Amira manual §3.8.1.5).
-- **Threshold**: applied to the local std in input intensity units.
+- **Threshold**: applied to the local std in input intensity units (Amira's
+  default 1e-5). It doesn't remove all round-off in Amira either: on easymode
+  p26, 27,427 of 36.4 M voxels with an empty neighbourhood hold bytes > 0 (max
+  18). **Deviation (2026-12-23):** our default is 1 % of the volume's std
+  (`DEFAULT_RELATIVE_STD_THRESHOLD`), because at 1e-5 float32 round-off gave
+  CC up to 23 on other easymode maps (ISSUES.md #1). The Amira comparison tests
+  pass Amira's own thresholds.
 
 ### Missing-wedge convention (verified on synapse_mts_p12)
 

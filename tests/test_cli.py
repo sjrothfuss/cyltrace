@@ -239,18 +239,6 @@ def test_correlate_argument_errors(tmp_path):
         main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--wedge", "slices"))
 
 
-def test_correlate_min_std_zeroes_low_variance_regions(tmp_path):
-    from cyltrace.io.mrc import read_mrc_lattice
-
-    _tube_mrc(tmp_path / "tomo.mrc")  # 0/1 values: local std is at most 0.5
-    args = _correlate_args(tmp_path, tmp_path / "tomo.mrc", "--min-std", "1")
-    assert main(args) == 0
-    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
-    assert not cc.any()
-    with pytest.raises(SystemExit):  # renamed to --min-std
-        main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--threshold", "1"))
-
-
 def test_help_groups_options(capsys):
     with pytest.raises(SystemExit):
         main(["run", "--help"])
@@ -263,11 +251,12 @@ def test_help_groups_options(capsys):
     for flag in ("--contrast", "--mask", "--device", "--species", "--angpix"):
         assert flag in options
     for flag in (
-        "--amira", "--angular-sampling", "--min-std", "--tile-size",
+        "--amira", "--angular-sampling", "--tile-size",
         "--min-angle-to-z", "--min-step", "--direction-coefficient",
     ):  # fmt: skip
         assert flag in advanced
     assert "--float" not in out
+    assert "--min-std" not in out  # automatic
 
 
 def _mask_mrc(path, data):

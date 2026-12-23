@@ -6,7 +6,7 @@ Problems found while running cyltrace on real data. Each entry has the evidence,
 
 ## 1. CC far above 1 on sparse inputs such as easymode segmentations (float32 round-off in the local variance)
 
-**Status:** open. Found 2026-11-30 in the first field trial (IsoNet2 Super Crops of Great Fourteen P74, P58 and Position_8). Run dir: `/data4gpu/spencer_4/synaptic_actin/isonet2_segmentation_trial/`.
+**Status:** **Fixed** 2026-12-23 in the commit "correlate: automatic local-std cutoff" (possible fix 2 below): CC is 0 where the local std is below 1 % of the volume's std, `--min-std` is gone, and CC > 1 gives a warning. Checked against float64 on the CPU for 8 of 843 orientations (P74, P58): max CC 0.70 and 0.63 as in float64, CC error at most 0.02, no voxel with true CC > 0.3 zeroed. A full run on the GPUs is still to do. Found 2026-11-30 in the first field trial (IsoNet2 Super Crops of Great Fourteen P74, P58 and Position_8). Run dir: `/data4gpu/spencer_4/synaptic_actin/isonet2_segmentation_trial/`.
 
 **Symptom.** `cyltrace correlate` on easymode actin predictions (uint16, values 0–254, 99.4% zeros) reports `max CC 9.973` (P74) and `max CC 23.347` (P58). A normalised correlation coefficient must lie in [−1, 1]. In the byte field, every such voxel saturates at 255, so it passes any seed threshold and seeds spurious lines.
 

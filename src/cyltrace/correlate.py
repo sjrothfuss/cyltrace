@@ -40,6 +40,7 @@ from __future__ import annotations
 import math
 import queue
 import threading
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -52,6 +53,12 @@ from cyltrace.wedge import MissingWedge, apply_wedge, wedge_weights
 # Amira on one dataset (synapse_mts_p12; flat optimum 1.6–1.8) and consistent
 # with Weber's 60 nm cylinder computed at 100 nm. See algorithm notes (OPEN).
 DEFAULT_WEDGE_EXTENSION = 5 / 3
+
+# CC is set to 0 where the local std is below this fraction of the volume's std.
+# In (nearly) constant regions the float32 local variance is only round-off, and
+# dividing by it gives CC of any size. At 1 % the CC error stayed <= 0.02 on
+# sparse segmentations (ISSUES.md #1). Amira uses an absolute 1e-5 instead.
+DEFAULT_RELATIVE_STD_THRESHOLD = 0.01
 
 
 @dataclass(frozen=True)
@@ -241,7 +248,7 @@ def cylinder_correlation(
     voxel_size: float,
     angular_sampling: float = 5.0,
     min_angle_to_z: float = 0.0,
-    std_threshold: float = 1e-5,
+    std_threshold: float | None = None,
     wedge: MissingWedge | None = None,
     wedge_extension: float = DEFAULT_WEDGE_EXTENSION,
     devices: str | torch.device | list[str | torch.device] = "cpu",
@@ -258,7 +265,9 @@ def cylinder_correlation(
         angular_sampling: Orientation step, degrees (Amira default 5).
         min_angle_to_z: Skip axes within this angle of z, degrees.
         std_threshold: CC is set to 0 where the local standard deviation under
-            the mask (in the volume's intensity units) is below this.
+            the mask is below this, in the volume's intensity units. ``None``:
+            1 % of the whole volume's standard deviation, which removes
+            round-off in empty regions. Amira's default is 1e-5.
         wedge: Missing-wedge model for template correction; ``None`` for none.
         wedge_extension: Template length, as a multiple of the cylinder
             length, used before wedge filtering (ignored without ``wedge``).
@@ -284,7 +293,7 @@ def cylinder_correlation(
     template.validate()
     if voxel_size <= 0:
         raise ValueError("voxel_size must be positive")
-    if std_threshold < 0:
+    if std_threshold is not None and std_threshold < 0:
         raise ValueError("std_threshold must be non-negative")
     if isinstance(volume, torch.Tensor):
         volume = volume.detach().cpu().numpy()
@@ -331,6 +340,8 @@ def cylinder_correlation(
     vol -= mean
     vol /= std
     vol = torch.from_numpy(vol)
+    if std_threshold is None:
+        std_threshold = DEFAULT_RELATIVE_STD_THRESHOLD * std
     var_threshold = (std_threshold / std) ** 2
 
     if tile_size is not None:
@@ -411,6 +422,14 @@ def cylinder_correlation(
         mask = torch.from_numpy(exclude)
         best[mask] = 0.0
         best_index[mask] = 0
+    max_cc = float(best.max())
+    if max_cc > 1.001:  # beyond float32 rounding of a perfect match
+        warnings.warn(
+            f"maximum correlation is {max_cc:.3f}, but a correlation cannot exceed "
+            "1: round-off in nearly constant regions of the volume. Increase "
+            f"std_threshold (now {std_threshold:g}).",
+            stacklevel=2,
+        )
     return CorrelationResult(
         correlation=best.numpy(),
         orientation_index=best_index.numpy(),

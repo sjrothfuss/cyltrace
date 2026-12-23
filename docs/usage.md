@@ -99,8 +99,8 @@ it, is an error. Main options:
   nonzero for byte masks, whose sign does not matter).
   Binarize label maps first. Fully masked regions are skipped; other voxels
   get the same CC as without a mask.
-- `--min-std`: CC = 0 where the input's standard deviation under the mask
-  cylinder is below it, in the input's intensity units (default 1e-5).
+- Empty regions are handled automatically: CC is 0 where the input's standard
+  deviation under the mask cylinder is below 1 % of the whole volume's.
 - Byte (mode 0) MRCs are read as signed or unsigned the way IMOD reads them:
   IMOD's header flag if present (IMOD 4.8.24 and later writes signed bytes),
   otherwise signed only if the header minimum is negative. The log says which

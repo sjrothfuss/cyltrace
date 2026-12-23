@@ -25,7 +25,6 @@ cyltrace run actin_segmentation.mrc \
     --length 50 \
     --outer-radius 4 \
     --mask-radius 7 \
-    --min-std 0.1 \
     --min-seed 106 \
     --min-continuation 90 \
     --cone-length 60 \
@@ -42,7 +41,6 @@ cyltrace run actin_segmentation.mrc \
 | `--wedge none` | no missing wedge in a segmentation |
 | `--length 50`, `--outer-radius 4` | template used for searching (nm) |
 | `--mask-radius 7` | the template is scored against a background shell out to this radius, which avoids picking all high-contrast objects |
-| `--min-std 0.1` | skip black regions, will be automatic in a subsequent version |
 | `--min-seed 106`, `--min-continuation 90` | seed and continuation scores are set per tomogram if the defaults don't render ideal results |
 | `--min-distance 8` | no filaments within this distance (nm) of another |
 | `--min-length 70` | filaments at least this long (nm) |

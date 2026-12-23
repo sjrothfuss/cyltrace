@@ -230,14 +230,6 @@ def _add_correlate_advanced(g) -> None:
         help="Skip orientations within this angle of z, degrees (default 0)",
     )
     g.add_argument(
-        "--min-std",
-        type=float,
-        default=1e-5,
-        help="CC = 0 where the input's standard deviation under the mask "
-        "cylinder is below this, in the input's intensity units, e.g. to skip "
-        "empty regions of a segmentation (default 1e-5)",
-    )
-    g.add_argument(
         "--tile-size",
         type=int,
         help="Process in cubic tiles of this many voxels to bound GPU memory "
@@ -650,7 +642,6 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice]:
             float(voxel[0]),
             angular_sampling=args.angular_sampling,
             min_angle_to_z=args.min_angle_to_z,
-            std_threshold=args.min_std,
             wedge=wedge,
             devices=devices,
             tile_size=args.tile_size,
