@@ -338,15 +338,21 @@ def cylinder_correlation(
     else:
         tile_shape = _auto_tile_shape(vol.shape, h, devices)
     tiles = _tile_slices(vol.shape, tile_shape)
-    tiled = len(tiles) > 1
     if exclude is not None:
-        tiles = _crop_tiles(tiles, exclude, h, tiled)
-        tiled = tiled or tiles != [(slice(None),) * 3]
-    if tiled and tiles:
-        # Wrap-pad so each tile sees its periodic neighbourhood: tiling then
-        # reproduces the whole-volume periodic result exactly.
-        padded = torch.nn.functional.pad(vol[None, None], (h,) * 6, mode="circular")
-        padded = padded[0, 0]
+        tiles = _crop_tiles(tiles, exclude)
+    # Wrap-pad so each tile sees its periodic neighbourhood: tiling then
+    # reproduces the whole-volume periodic result exactly. Axes that every tile
+    # takes whole need no padding: the FFT wraps around them by itself.
+    pad = [
+        h if any(_needs_halo(tile[a], n, h) for tile in tiles) else 0
+        for a, n in enumerate(vol.shape)
+    ]
+    padded = vol
+    if any(pad):
+        z, y, x = pad
+        padded = torch.nn.functional.pad(
+            vol[None, None], (x, x, y, y, z, z), mode="circular"
+        )[0, 0]
     n_chunks = max(1, len(devices) // max(len(tiles), 1))
     chunks = np.array_split(np.arange(len(orientations)), n_chunks)
     work = queue.Queue()
@@ -374,16 +380,12 @@ def cylinder_correlation(
                     tile, chunk = work.get_nowait()
                 except queue.Empty:
                     return
-                if not tiled:
-                    block, core = vol, tile
-                else:
-                    block = padded[tuple(slice(s.start, s.stop + 2 * h) for s in tile)]
-                    core = tuple(slice(h, h + s.stop - s.start) for s in tile)
+                block, core = _tile_block(tile, vol.shape, h, pad)
                 templates = _TemplateMaker(
                     template, voxel_size, wedge, wedge_extension, device
                 )
                 cc, idx = _correlate_block(
-                    block.to(device),
+                    padded[block].to(device),
                     orientations.axes[chunk],
                     templates,
                     var_threshold,
@@ -429,15 +431,14 @@ def _auto_tile_shape(shape, h, devices) -> tuple[int, int, int]:
     free = min(torch.cuda.mem_get_info(d)[0] for d in cuda)
     budget = _MEMORY_FRACTION * free / _BYTES_PER_VOXEL
     tile = list(shape)
-    # A single tile needs no halo; split tiles carry a 2h halo.
-    if math.prod(tile) <= budget:
-        return tuple(tile)
-    while math.prod(t + 2 * h for t in tile) > budget:
+    # Block sizes as in _tile_block: a 2h halo, but never more than the axis.
+    while math.prod(min(t + 2 * h, n) for t, n in zip(tile, shape)) > budget:
         i = int(np.argmax(tile))
         if tile[i] == 1:
             raise MemoryError("template too large for the available GPU memory")
         tile[i] = math.ceil(tile[i] / 2)
-    return tuple(tile)
+    # Splitting an axis whose blocks span it anyway only repeats work.
+    return tuple(n if t + 2 * h >= n else t for t, n in zip(tile, shape))
 
 
 def _tile_slices(shape, tile_shape) -> list[tuple[slice, slice, slice]]:
@@ -448,13 +449,34 @@ def _tile_slices(shape, tile_shape) -> list[tuple[slice, slice, slice]]:
     return [(z, y, x) for z in ranges[0] for y in ranges[1] for x in ranges[2]]
 
 
-def _crop_tiles(tiles, exclude, h, tiled) -> list[tuple[slice, slice, slice]]:
+def _needs_halo(s: slice, n: int, h: int) -> bool:
+    """Whether tile range ``s`` plus its 2h halo is shorter than its axis ``n``."""
+    return s.stop - s.start + 2 * h < n
+
+
+def _tile_block(tile, shape, h, pad) -> tuple[tuple[slice, ...], tuple[slice, ...]]:
+    """What to correlate for ``tile``: ``(block, core)`` slices.
+
+    ``block`` indexes the volume wrap-padded by ``pad`` voxels per axis; ``core``
+    is the tile within that block. Each axis carries a halo of ``h`` voxels on
+    both sides, or, where that would reach all the way around, is taken whole.
+    """
+    block, core = [], []
+    for s, n, p in zip(tile, shape, pad):
+        if _needs_halo(s, n, h):  # implies p == h
+            block.append(slice(s.start, s.stop + 2 * h))
+            core.append(slice(h, h + s.stop - s.start))
+        else:
+            block.append(slice(p, p + n))
+            core.append(s)
+    return tuple(block), tuple(core)
+
+
+def _crop_tiles(tiles, exclude) -> list[tuple[slice, slice, slice]]:
     """Shrink each tile to the bounding box of its non-excluded voxels.
 
-    Entirely excluded tiles are dropped. Cropped tiles are computed with a
-    periodic halo like any tile, so values are unchanged. An untiled volume is
-    cropped only when the box plus its 2h halo is smaller than the volume;
-    otherwise it is returned as the single whole-volume tile ``(slice(None),)*3``.
+    Entirely excluded tiles are dropped. Values are unchanged, as every tile is
+    computed with its periodic neighbourhood (``_tile_block``).
     """
     cropped = []
     for tile in tiles:
@@ -465,13 +487,8 @@ def _crop_tiles(tiles, exclude, h, tiled) -> list[tuple[slice, slice, slice]]:
         for axis, s in enumerate(tile):
             other = tuple(a for a in range(3) if a != axis)
             hit = np.flatnonzero(keep.any(axis=other))
-            start = s.start or 0
-            box.append(slice(start + int(hit[0]), start + int(hit[-1]) + 1))
+            box.append(slice(s.start + int(hit[0]), s.start + int(hit[-1]) + 1))
         cropped.append(tuple(box))
-    if not tiled and cropped:
-        size = math.prod(s.stop - s.start + 2 * h for s in cropped[0])
-        if size >= exclude.size:
-            return [(slice(None),) * 3]
     return cropped
 
 

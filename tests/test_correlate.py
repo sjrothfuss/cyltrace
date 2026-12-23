@@ -158,6 +158,57 @@ def _record_blocks(monkeypatch):
     return shapes
 
 
+def test_unsplit_axes_get_no_halo(monkeypatch):
+    vol = tube_volume((1, 2, 0), shape=(30, 60, 90), noise=0.5)
+    whole = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    shapes = _record_blocks(monkeypatch)
+    tiled = cylinder_correlation(vol, MT, 1.0, angular_sampling=30, tile_size=30)
+    h = template_half_width(MT, 1.0)
+    assert 30 + 2 * h < 60
+    # z is not split, so its blocks span it exactly; y and x carry a halo.
+    assert shapes == [(30, 30 + 2 * h, 30 + 2 * h)] * 6
+    np.testing.assert_allclose(tiled.correlation, whole.correlation, atol=1e-4)
+    assert np.mean(tiled.orientation_index == whole.orientation_index) > 0.999
+
+
+def test_halo_never_exceeds_the_axis(monkeypatch):
+    vol = tube_volume((1, 2, 0), noise=0.5)  # shape (40, 48, 56)
+    whole = cylinder_correlation(vol, MT, 1.0, angular_sampling=30)
+    shapes = _record_blocks(monkeypatch)
+    # Every axis is split, but 30 + 2h spans z and y, and x only partly
+    # (tiles of 30 and 26 voxels: 52 and 48 < 56).
+    tiled = cylinder_correlation(vol, MT, 1.0, angular_sampling=30, tile_size=30)
+    h = template_half_width(MT, 1.0)
+    assert len(shapes) == 8
+    assert {s[0] for s in shapes} <= {40, 10 + 2 * h}
+    assert {s[1] for s in shapes} <= {48, 18 + 2 * h}
+    assert {s[2] for s in shapes} == {30 + 2 * h, 26 + 2 * h}
+    np.testing.assert_allclose(tiled.correlation, whole.correlation, atol=1e-4)
+    assert np.mean(tiled.orientation_index == whole.orientation_index) > 0.999
+
+
+@pytest.mark.parametrize(
+    "shape, h, voxels, expected",
+    [
+        ((264, 884, 884), 79, 117e6, (264, 442, 442)),  # MT at 10 A, 11 GB GPU
+        ((200, 670, 670), 60, 117e6, (200, 670, 670)),  # fits whole
+        # x must be cut to 75 before its blocks shrink; y and z stay whole.
+        ((300, 300, 300), 79, 25e6, None),
+    ],
+)
+def test_auto_tile_shape(monkeypatch, shape, h, voxels, expected):
+    import cyltrace.correlate as correlate
+
+    free = voxels * correlate._BYTES_PER_VOXEL / correlate._MEMORY_FRACTION
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (free, free))
+    tile = correlate._auto_tile_shape(shape, h, [torch.device("cuda:0")])
+    if expected is not None:
+        assert tile == expected
+    else:
+        assert sorted(tile) == [75, 300, 300]
+    assert np.prod([min(t + 2 * h, n) for t, n in zip(tile, shape)]) <= voxels
+
+
 @pytest.mark.parametrize("tile_size", [None, 24])
 def test_exclude_zeroes_correlation_and_keeps_the_rest(monkeypatch, tile_size):
     vol = tube_volume((1, 2, 0), noise=0.5)  # shape (40, 48, 56)
@@ -184,8 +235,9 @@ def test_exclude_zeroes_correlation_and_keeps_the_rest(monkeypatch, tile_size):
     assert keep.mean() > 0.999
     h = template_half_width(MT, 1.0)
     if tile_size is None:
-        # Cropped to the kept box plus its halo (42^3 < 40 x 48 x 56 voxels).
-        assert shapes == [(20 + 2 * h,) * 3]
+        # Cropped to the kept box plus its halo, but never beyond the volume
+        # (z has 40 voxels, fewer than 20 + 2h).
+        assert shapes == [(40, 20 + 2 * h, 20 + 2 * h)]
     else:
         # 2 x 2 x 3 tiles; the tiles with x < 24 are skipped, x 24-47 cropped.
         assert len(shapes) == 2 * 2 * 2
