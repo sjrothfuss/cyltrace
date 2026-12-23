@@ -125,7 +125,7 @@ Both steps reproduce Amira on reference tomograms and segmentations; [docs/algor
 ## History
 
 The algorithm reimplemented here was first published in 2012 by Rigort et al.,[^rigort] who used it to segment actin.
-Later that same year, Weber et al.[^weber] adapted it to trace microtubules and added missing-wedge compensation.
+Later that same year, Weber et al.[^weber] adapted it to trace microtubules and improved its missing-wedge compensation.
 Subsequently, it was shipped in Amira's XFiber extension as the `Cylinder Correlation` and `Trace Correlation Lines` modules.
 
 Initially, Harold was built as a pixel-perfect recreation of Amira's outputs.
