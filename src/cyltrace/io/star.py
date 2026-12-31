@@ -1,7 +1,5 @@
 """Traced lines as a RELION-style STAR file (one row per line point)."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import numpy as np

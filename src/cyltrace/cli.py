@@ -4,8 +4,6 @@ Commands: ``wedge`` (estimate the missing wedge), ``correlate`` (step 1),
 ``trace`` (step 2) and ``run`` (correlate, then trace its output).
 """
 
-from __future__ import annotations
-
 import argparse
 import contextlib
 import sys

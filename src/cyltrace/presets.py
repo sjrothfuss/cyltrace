@@ -7,8 +7,6 @@ thresholds are not part of a preset: they depend on the correlation field's
 scale and contrast (the CLI defaults them to 80 % / 70 % of its maximum).
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, fields
 
 

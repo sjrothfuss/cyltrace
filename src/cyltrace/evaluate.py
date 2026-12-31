@@ -10,8 +10,6 @@ These measure agreement in total traced length; they are insensitive to how
 lines are broken up (see Weber Fig. 5).
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 import numpy as np

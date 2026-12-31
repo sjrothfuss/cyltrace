@@ -23,8 +23,6 @@ Two models:
   Fourier voxel thick, so gaps open between tilts at high frequency.
 """
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass, replace
 

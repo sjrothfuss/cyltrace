@@ -24,8 +24,6 @@ Validated on three IMOD tomograms (bin2, 1.32 nm voxels) against the aligned
 no spurious peaks; range edges 0.6–1.5° outside the outermost views.
 """
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass, field
 

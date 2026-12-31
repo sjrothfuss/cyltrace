@@ -35,8 +35,6 @@ correlation values within half a template of the border are unreliable.
 Volumes are indexed ``[z, y, x]``; axes and coordinates are ``(x, y, z)``.
 """
 
-from __future__ import annotations
-
 import math
 import queue
 import threading

@@ -139,10 +139,13 @@ asked.
     size. `AmiraLattice` is used only for `.am` files.
 12. ~~Move orientation decoding to `correlate.py`~~ — done 2026-12-31.
 13. ~~Record the input's grid in downsampled `.am` fields~~ — done 2026-12-31
-    (header parameter `CyltraceLabel`). To check: that Amira still opens these
-    files and shows the parameter.
+    (header parameter `CyltraceLabel`). Amira check: #15.
 14. **Rerun the GPU and Amira tests (GPU server)** after 11-13 and the
     `io/amira.py` edits; only the CPU tests were run.
+15. **Open a downsampled `.am` field in Amira (SJR, when Amira is available).**
+    `cyltrace correlate ... --amira --downsample-to 25` now adds a
+    `CyltraceLabel` parameter to the header of both fields. Check that they
+    open without errors and overlay the tomogram.
 
 ## GPU validation (2026-12-23, RTX 2080 Ti, branch at a5cc738)
 

@@ -4,8 +4,6 @@ MRC headers hold both in Angstrom; here they are in nm, the unit of the command
 line.
 """
 
-from __future__ import annotations
-
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
