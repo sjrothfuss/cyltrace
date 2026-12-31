@@ -48,13 +48,13 @@ class InputGrid:
         return tuple(_coarse_size(n, self.factor) for n in self.shape)
 
     def to_label(self) -> str:
-        """MRC header text (at most 80 characters) from which ``from_label``
+        """Header text (at most 80 characters, MRC's limit) from which ``from_label``
         restores the grid."""
         return _LABEL.format(*self.shape[::-1], round(self.factor, 12))
 
     @classmethod
     def from_label(cls, label: str) -> InputGrid | None:
-        """The grid in an MRC header text, or None if it is not one."""
+        """The grid in a header text, or None if it is not one."""
         match = _LABEL_PATTERN.search(label)
         if match is None:
             return None

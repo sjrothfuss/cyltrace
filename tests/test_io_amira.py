@@ -6,6 +6,7 @@ from cyltrace.io.amira import (
     AmiraLattice,
     SpatialGraph,
     read_amiramesh,
+    read_label,
     read_lattice,
     read_spatial_graph,
     write_lattice,
@@ -71,6 +72,17 @@ def test_lattice_round_trip(tmp_path, dtype):
     assert back.shape_xyz == (5, 4, 3)
     np.testing.assert_allclose(back.voxel_size, [1.0, 2.0, 2.0])
     np.testing.assert_allclose(back.origin, [10, 20, 30])
+
+
+def test_lattice_label(tmp_path):
+    lattice = AmiraLattice(np.zeros((2, 2, 2), np.uint8), (0, 1, 0, 1, 0, 1), "nm")
+    write_lattice(tmp_path / "plain.am", lattice)
+    assert read_label(tmp_path / "plain.am") is None
+    label = r'a "quoted" {label}, with a \ and 1.5x'
+    write_lattice(tmp_path / "label.am", lattice, label)
+    assert read_label(tmp_path / "label.am") == label
+    back = read_lattice(tmp_path / "label.am")
+    assert back.bounding_box == lattice.bounding_box and back.units == "nm"
 
 
 def test_vector_lattice_round_trip(tmp_path):

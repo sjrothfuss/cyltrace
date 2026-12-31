@@ -144,6 +144,16 @@ def test_run_writes_lines_on_the_input_grid(tmp_path):
     with mrcfile.open(tmp_path / "b_CorrelationLines.mrc") as mask:
         assert mask.data.shape == SHAPE
 
+    # So does 'trace' on the .am fields.
+    fields = [f.replace(".mrc", ".am") for f in fields]
+    trace = ["trace", "--correlation", fields[0], "--orientation", fields[1]]
+    assert main([*trace, "-o", str(tmp_path / "c"), "--device", "-1", *TRACE]) == 0
+    pixel, again = _points(tmp_path / "c_CorrelationLines.star")
+    assert pixel == pytest.approx(5.5)
+    np.testing.assert_allclose(again, xyz, atol=1e-4)
+    with mrcfile.open(tmp_path / "c_CorrelationLines.mrc") as mask:
+        assert mask.data.shape == SHAPE
+
 
 def test_mask_applies_to_a_downsampled_run(tmp_path):
     import mrcfile

@@ -9,8 +9,8 @@ asked.
 ## Order
 
 1. `trace.py` — part 1 (setup, cone) ✅ · part 2 (tracing loop) ✅ · part 3 (`lines_to_spatial_graph`) ✅
-2. `io/amira.py` ⏭ **next** — `.am` lattices, spatial graphs, orientation-code decoding
-3. `evaluate.py` — FPR/FNR point matching (what "validated" means)
+2. `io/amira.py` ✅ — `.am` lattices and spatial graphs
+3. `evaluate.py` ⏭ **next** — FPR/FNR point matching (what "validated" means)
 4. `cli.py` — `trace` command (wires 1–3 together), with its `--species`,
    `--device` and threshold defaults (`_apply_species`, `_devices`)
 5. `correlate.py` → `wedge.py` → `wedge_estimate.py` (step 1)
@@ -50,6 +50,20 @@ asked.
   (`reshape(0, -1)`), so `cyltrace trace` crashed after any run with no lines.
   Fixed in `amira.py`; zero-line CLI test added; empty case in
   `lines_to_spatial_graph` is now an explicit early return (SJR's suggestion).
+
+### `io/amira.py` (2026-12-31, on the side-by-side review page)
+
+- `origin` is the centre of voxel 0: the bounding box holds voxel centres, so
+  the voxel size is `(max - min) / (n - 1)` (2.5 nm on the synapse data).
+- Two fields or attributes with the same name are now an error on read and on
+  write (the second used to replace the first).
+- `missing` in `read_spatial_graph` stays outside `validate()`, which needs a
+  graph to check; without the core fields none can be built.
+- `edge_points` rebuilding its offsets is fine: < 10,000 filaments expected (SJR).
+- Comments give the axis order, in the style of `torch-transform-image`.
+- Left as is: field lines with unusual spacing are skipped; a missing
+  `CoordType` is read as uniform; `validate()` does not check that lines end
+  on their vertices.
 
 ## Open flags from the review (not yet acted on)
 
@@ -119,21 +133,16 @@ asked.
 10. **Set default thresholds.** The current 80 % / 70 % of the field's maximum
     is too strict for microtubules and segmentations. Not decided (SJR,
     2026-12-23); evidence and suggestion in "Default thresholds" below.
-11. **Pass plain values instead of lattices** (agreed with SJR, 2026-12-31;
-    after the `io/amira.py` review). `_read_volume` returns
-    `data, pixel_size, origin` in nm, and `write_mrc` takes them, as in
-    ttmask, torch-fourier-rescale and pytom-match-pick. Keep the origin (those
-    packages drop it): outputs must overlay a cropped tomogram. `AmiraLattice`
-    stays in `amira.py`, used only to read and write `.am`; `io/mrc.py` stops
-    importing it. Outputs must be identical before and after.
-12. **Move orientation decoding to `correlate.py`**, next to the encoder
-    (agreed with SJR, 2026-12-31).
-13. **Record the input's grid in downsampled `.am` fields** (agreed with SJR,
-    2026-12-31). Only the MRC fields have it now, so `trace` on `.am` fields
-    that `correlate` downsampled writes STAR coordinates in coarse voxels
-    (e.g. 25 Å), not the tomogram's. Write the label of
-    `InputGrid.to_label` into the `.am` header and read it in
-    `_read_input_grid`; update `docs/usage.md`.
+11. ~~Pass plain values instead of lattices~~ — done 2026-12-31: `read_mrc`,
+    `write_mrc` and the commands use `data, pixel_size, origin` (nm), as
+    ttmask, torch-fourier-rescale and pytom-match-pick do for data and pixel
+    size. `AmiraLattice` is used only for `.am` files.
+12. ~~Move orientation decoding to `correlate.py`~~ — done 2026-12-31.
+13. ~~Record the input's grid in downsampled `.am` fields~~ — done 2026-12-31
+    (header parameter `CyltraceLabel`). To check: that Amira still opens these
+    files and shows the parameter.
+14. **Rerun the GPU and Amira tests (GPU server)** after 11-13 and the
+    `io/amira.py` edits; only the CPU tests were run.
 
 ## GPU validation (2026-12-23, RTX 2080 Ti, branch at a5cc738)
 
@@ -328,7 +337,5 @@ orientation scheme (version, step, `min_angle_to_z`).
 
 ## Resuming
 
-Ask Claude to read this file and continue with `io/amira.py`
-(lattice I/O, spatial graphs, orientation decoding), now read as
-validation-only code (see the output-format plan). Update this file at the end
+Ask Claude to read this file and continue with `evaluate.py`. Update this file at the end
 of each part.

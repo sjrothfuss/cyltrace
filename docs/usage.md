@@ -154,9 +154,10 @@ first keeps the voxel. With more than 65 535 lines the STAR file is still
 written, but the mask is not, and the command ends with an error.
 
 If the fields were downsampled, `correlate` records the tomogram's grid in
-their MRC headers and `trace` writes the lines on it. Fields without that
-record (Amira's, `.am` files, or MRCs rewritten by another program) give lines
-on the fields' own grid; the header origins still place them correctly.
+their headers (MRC and `.am`) and `trace` writes the lines on it. Fields without
+that record (e.g. rewritten by another program) give lines on the fields' own
+grid: the header origins still place the mask and the Amira graph correctly, but
+the STAR coordinates are then in the fields' coarser voxels.
 
 ## Python
 

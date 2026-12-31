@@ -24,6 +24,7 @@ from cyltrace.downsample import InputGrid, downsample, downsample_mask
 from cyltrace.io.amira import (
     ANGSTROM_PER_UNIT,
     AmiraLattice,
+    read_label,
     read_lattice,
     write_lattice,
     write_spatial_graph,
@@ -431,11 +432,14 @@ def _pixel_size_and_origin(
     return float(voxel[0]), origin
 
 
-def _write_am(path: str, data: np.ndarray, nm: float, origin: np.ndarray) -> None:
-    """Write ``(z, y, x)`` data as an Amira lattice; pixel size and origin in nm."""
+def _write_am(
+    path: str, data: np.ndarray, nm: float, origin: np.ndarray, label: str | None
+) -> None:
+    """Write ``(z, y, x)`` data as an Amira lattice, with the arguments of
+    ``write_mrc``."""
     last = origin + (np.array(data.shape[::-1]) - 1) * nm  # last voxel (x, y, z)
     bbox = tuple(float(v) for pair in zip(origin, last) for v in pair)
-    write_lattice(path, AmiraLattice(data, bbox, "nm"))
+    write_lattice(path, AmiraLattice(data, bbox, "nm"), label)
 
 
 def _pixel_size_note(nm: float, angpix: float | None) -> str:
@@ -722,8 +726,8 @@ def _correlate(
     write_mrc(written[1], codes, nm, origin, label)
     if args.amira:
         written += [f"{prefix}_CorrelationField.am", f"{prefix}_OrientationField.am"]
-        _write_am(written[2], cc, nm, origin)
-        _write_am(written[3], codes, nm, origin)
+        _write_am(written[2], cc, nm, origin, label)
+        _write_am(written[3], codes, nm, origin, label)
     print(
         f"{len(result.orientations)} orientations on {devices} in "
         f"{time.time() - start:.1f} s; max CC {result.correlation.max():.3f} -> "
@@ -875,11 +879,13 @@ def _read_field(
 def _read_input_grid(path: str, shape) -> InputGrid | None:
     """The grid recorded in a downsampled field's header, or None."""
     if Path(path).suffix.lower() == ".am":
-        return None
-    import mrcfile
+        labels = [read_label(path) or ""]
+    else:
+        import mrcfile
 
-    with mrcfile.open(path, permissive=True, header_only=True) as mrc:
-        found = [InputGrid.from_label(text) for text in mrc.get_labels()]
+        with mrcfile.open(path, permissive=True, header_only=True) as mrc:
+            labels = mrc.get_labels()
+    found = [InputGrid.from_label(text) for text in labels]
     grid = next((g for g in found if g), None)
     if grid and grid.coarse_shape != tuple(shape):
         print(

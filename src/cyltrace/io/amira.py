@@ -23,6 +23,8 @@ ANGSTROM_PER_UNIT = {
 
 _DATA_MARKER = b"# Data section follows"
 
+_LABEL_PARAMETER = "CyltraceLabel"
+
 # Amira type name -> numpy dtype (without byte order)
 _AMIRA_TYPES = {
     "byte": "u1",
@@ -323,8 +325,27 @@ def read_lattice(path: str | Path, field_name: str | None = None) -> AmiraLattic
     )
 
 
-def write_lattice(path: str | Path, lattice: AmiraLattice) -> None:
-    """Write a uniform lattice as binary little-endian AmiraMesh."""
+def read_label(path: str | Path) -> str | None:
+    """The ``label`` given to ``write_lattice``, or None. Reads only the header."""
+    header = b""
+    with open(path, "rb") as file:
+        for line in file:
+            if line.startswith(_DATA_MARKER):
+                break
+            header += line
+    text = header.decode("latin-1").replace("\r\n", "\n")
+    label = _parse_parameters(text).get(_LABEL_PARAMETER)
+    return label if isinstance(label, str) else None
+
+
+def write_lattice(
+    path: str | Path, lattice: AmiraLattice, label: str | None = None
+) -> None:
+    """Write a uniform lattice as binary little-endian AmiraMesh.
+
+    ``label`` is stored in the header as the parameter ``CyltraceLabel``; read it
+    with ``read_label``.
+    """
     data = np.asarray(lattice.data)
     if data.ndim not in (3, 4):
         raise ValueError(
@@ -340,11 +361,17 @@ def write_lattice(path: str | Path, lattice: AmiraLattice) -> None:
     nz, ny, nx = data.shape[:3]  # (z, y, x) or (z, y, x, c)
     bbox = " ".join(f"{v:.9g}" for v in lattice.bounding_box)
 
+    label_line = ""
+    if label is not None:
+        escaped = label.replace("\\", r"\\").replace('"', r"\"")
+        label_line = f'    {_LABEL_PARAMETER} "{escaped}",\n'
+
     header = (
         "# AmiraMesh BINARY-LITTLE-ENDIAN 3.0\n\n\n"
         f"define Lattice {nx} {ny} {nz}\n\n"
         "Parameters {\n"
         + _units_block(lattice.units)
+        + label_line
         + f'    Content "{nx}x{ny}x{nz} {type_decl}, uniform coordinates",\n'
         f"    BoundingBox {bbox},\n"
         '    CoordType "uniform"\n'
