@@ -191,6 +191,15 @@ def test_compressed_data_rejected(tmp_path):
         read_amiramesh(tmp_path / "z.am")
 
 
+def test_duplicate_field_names_rejected(tmp_path):
+    graph = _small_graph()
+    graph.vertex_attributes = {"Label": np.array([1, 2, 3], dtype=np.int32)}
+    graph.edge_attributes = {"Label": np.array([4, 5], dtype=np.int32)}
+    write_spatial_graph(tmp_path / "dup.am", graph)
+    with pytest.raises(ValueError, match="'Label' \\(on VERTEX and EDGE\\)"):
+        read_spatial_graph(tmp_path / "dup.am")
+
+
 def test_not_amiramesh(tmp_path):
     (tmp_path / "x.am").write_text("# HyperSurface 0.1 ASCII\n")
     with pytest.raises(ValueError, match="not an AmiraMesh file"):

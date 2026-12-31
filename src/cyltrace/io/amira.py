@@ -111,6 +111,13 @@ def read_amiramesh(path: str | Path) -> AmiraMesh:
             raise ValueError(
                 f"{path}: field {name!r} refers to undefined location {location!r}"
             )
+        # AmiraMesh.fields is keyed by name, so a second one would replace the first.
+        for other_location, _, _, other_name in declarations.values():
+            if name == other_name:
+                raise ValueError(
+                    f"{path}: two fields are named {name!r} (on {other_location} and "
+                    f"{location}); rename one in Amira"
+                )
         declarations[int(index)] = (location, type_name, int(n_comp or 1), name)
 
     data_start = raw.index(b"\n", marker) + 1
@@ -176,7 +183,7 @@ def _parse_parameters(header: str) -> dict:
     match = re.search(r"^Parameters\s*\{", header, re.M)
     if match is None:
         return {}
-    tokens = [t for t in _TOKEN_RE.findall(header[match.end() :])]
+    tokens = _TOKEN_RE.findall(header[match.end() :])
     params, _ = _parse_block(tokens, 0)
     return params
 
