@@ -175,7 +175,7 @@ and Amira's per-point `ContinuationQuality` to < 2e-4. FPR/FNR < 3 % at a
 
 Median angle to the traced line direction: 2.35° (tutorial), 1.72° (synapse);
 p90 ≈ 5°. The same formula with +sin lo is clearly worse (median 5°, p90 35°).
-Implemented as `cyltrace.io.amira.decode_orientation_codes`.
+Implemented as `cyltrace.correlate.decode_orientation_codes`.
 
 ### Rigort's fuller formulation (for reference)
 

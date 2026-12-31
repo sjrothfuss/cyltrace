@@ -17,12 +17,12 @@ import numpy as np
 from cyltrace.correlate import (
     CylinderTemplate,
     cylinder_correlation,
+    orientation_code_table,
     template_half_width,
 )
 from cyltrace.downsample import InputGrid, downsample, downsample_mask
 from cyltrace.io.amira import (
     AmiraLattice,
-    orientation_code_table,
     read_lattice,
     write_lattice,
     write_spatial_graph,

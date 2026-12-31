@@ -33,10 +33,10 @@ session has neither, and the repo is at `/home/user/cyltrace`.
 ## Layout
 
 - `src/cyltrace/` — library code (all logic lives here)
-  - `io/amira.py` — AmiraMesh lattices + spatial graphs; Amira orientation-code decoding
+  - `io/amira.py` — AmiraMesh lattices + spatial graphs
   - `io/mrc.py` — MRC volumes as lattices in nm, Å in the header (`read_mrc_lattice`, `write_mrc_lattice`)
   - `io/star.py` — traced lines as a RELION-style STAR file (`write_lines_star`)
-  - `correlate.py` — step 1 cylinder correlation (`cylinder_correlation`, `CylinderTemplate`, Amira-compatible orientations)
+  - `correlate.py` — step 1 cylinder correlation (`cylinder_correlation`, `CylinderTemplate`, Amira-compatible orientations and their 16-bit codes)
   - `downsample.py` — averages volumes to a coarser voxel size before correlation; `InputGrid` maps lines back to the input's grid
   - `wedge_estimate.py` — tilt axis / elevation / angles from a tomogram's power spectrum
   - `wedge.py` — missing-wedge models (solid, slice-wise via torch-fourier-slice), tilt-angle reading

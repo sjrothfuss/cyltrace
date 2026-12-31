@@ -184,5 +184,5 @@ labels = lines_to_label_volume(lines, result.correlation.shape)
 write the files the commands produce.
 
 To trace Amira's fields instead, read them with
-`cyltrace.io.amira.read_lattice` and pass `orientation_code_table()` as the
-directions.
+`cyltrace.io.amira.read_lattice` and pass
+`cyltrace.correlate.orientation_code_table()` as the directions.

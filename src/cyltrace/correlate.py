@@ -101,7 +101,7 @@ class Orientations:
         axes: ``(K, 3)`` unit axes ``(x, y, z)``.
         codes: ``(K,)`` Amira ``ushort`` orientation codes (high byte azimuth,
             low byte latitude, whole degrees); decode with
-            ``cyltrace.io.amira.decode_orientation_codes``.
+            ``decode_orientation_codes``.
     """
 
     axes: np.ndarray
@@ -154,6 +154,41 @@ def half_sphere_orientations(
     if not keep.any():
         raise ValueError("min_angle_to_z excludes every orientation")
     return Orientations(axes=axes[keep], codes=codes[keep])
+
+
+def decode_orientation_codes(codes: np.ndarray) -> np.ndarray:
+    """Decode ``ushort`` orientation codes (Amira's convention, used in all our
+    orientation fields); the inverse of the codes in ``half_sphere_orientations``.
+
+    Each code packs two angles in whole degrees: low byte ``lo`` (0–179, a
+    latitude; 90 is the pole) and high byte ``hi`` (0–180, an azimuth). The
+    cylinder axis is ``(cos lo·cos hi, cos lo·sin hi, −sin lo)`` in ``(x, y, z)``.
+
+    This convention was fitted to Amira reference data (median 2° between the
+    decoded axis and the traced line direction, consistent with 5° angular
+    sampling); see docs/algorithm_notes.md. The axis is undirected: ``v`` and
+    ``−v`` are equivalent.
+
+    Args:
+        codes: Integer array of any shape.
+
+    Returns:
+        Float array of shape ``codes.shape + (3,)``, unit vectors ``(x, y, z)``.
+    """
+    codes = np.asarray(codes)
+    if not np.issubdtype(codes.dtype, np.integer):
+        raise TypeError(f"orientation codes must be integers, got {codes.dtype}")
+    if codes.size and (codes.min() < 0 or codes.max() > 0xFFFF):
+        raise ValueError("orientation codes must fit in an unsigned 16-bit integer")
+    hi = np.deg2rad(codes >> 8)
+    lo = np.deg2rad(codes & 0xFF)
+    x, y, z = np.cos(lo) * np.cos(hi), np.cos(lo) * np.sin(hi), -np.sin(lo)
+    return np.stack([x, y, z], axis=-1)  # (..., xyz)
+
+
+def orientation_code_table() -> np.ndarray:
+    """``(65536, 3)`` unit axes for every possible ushort orientation code."""
+    return decode_orientation_codes(np.arange(0x10000))
 
 
 def template_half_width(template: CylinderTemplate, voxel_size: float) -> int:

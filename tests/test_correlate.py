@@ -10,13 +10,15 @@ from cyltrace import correlate
 from cyltrace.correlate import (
     CylinderTemplate,
     cylinder_correlation,
+    decode_orientation_codes,
     half_sphere_orientations,
+    orientation_code_table,
     _tile_slices,
     rasterize_cylinder,
     template_half_width,
 )
 from cyltrace.evaluate import match_rates
-from cyltrace.io.amira import decode_orientation_codes, read_lattice, read_spatial_graph
+from cyltrace.io.amira import read_lattice, read_spatial_graph
 from cyltrace.trace import TraceParameters, trace_lines
 from cyltrace.wedge import MissingWedge
 
@@ -67,6 +69,22 @@ def test_min_angle_to_z_restricts_search():
     assert len(o) < 843
     with pytest.raises(ValueError):
         half_sphere_orientations(0)
+
+
+def test_decode_orientation_codes():
+    hi_lo = lambda hi, lo: (hi << 8) | lo  # noqa: E731
+    v = decode_orientation_codes(np.array([hi_lo(0, 0), hi_lo(90, 0), hi_lo(0, 90)]))
+    np.testing.assert_allclose(v, [[1, 0, 0], [0, 1, 0], [0, 0, -1]], atol=1e-12)
+    table = orientation_code_table()
+    assert table.shape == (65536, 3)
+    np.testing.assert_allclose(np.linalg.norm(table, axis=1), 1.0)
+
+
+def test_decode_orientation_codes_rejects_bad_input():
+    with pytest.raises(TypeError):
+        decode_orientation_codes(np.array([1.5]))
+    with pytest.raises(ValueError):
+        decode_orientation_codes(np.array([70000]))
 
 
 # --- template -------------------------------------------------------------------

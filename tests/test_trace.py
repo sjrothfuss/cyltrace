@@ -2,10 +2,9 @@ import numpy as np
 import pytest
 import torch
 
+from cyltrace.correlate import orientation_code_table
 from cyltrace.evaluate import match_rates
 from cyltrace.io.amira import (
-    decode_orientation_codes,
-    orientation_code_table,
     read_lattice,
     read_spatial_graph,
     write_spatial_graph,
@@ -47,25 +46,6 @@ def params(**kw):
     )
     defaults.update(kw)
     return TraceParameters(**defaults)
-
-
-# --- orientation decoding ------------------------------------------------------
-
-
-def test_decode_orientation_codes():
-    hi_lo = lambda hi, lo: (hi << 8) | lo  # noqa: E731
-    v = decode_orientation_codes(np.array([hi_lo(0, 0), hi_lo(90, 0), hi_lo(0, 90)]))
-    np.testing.assert_allclose(v, [[1, 0, 0], [0, 1, 0], [0, 0, -1]], atol=1e-12)
-    table = orientation_code_table()
-    assert table.shape == (65536, 3)
-    np.testing.assert_allclose(np.linalg.norm(table, axis=1), 1.0)
-
-
-def test_decode_orientation_codes_rejects_bad_input():
-    with pytest.raises(TypeError):
-        decode_orientation_codes(np.array([1.5]))
-    with pytest.raises(ValueError):
-        decode_orientation_codes(np.array([70000]))
 
 
 # --- synthetic tracing -----------------------------------------------------------
