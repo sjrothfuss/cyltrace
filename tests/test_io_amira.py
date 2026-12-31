@@ -195,7 +195,14 @@ def test_duplicate_field_names_rejected(tmp_path):
     graph = _small_graph()
     graph.vertex_attributes = {"Label": np.array([1, 2, 3], dtype=np.int32)}
     graph.edge_attributes = {"Label": np.array([4, 5], dtype=np.int32)}
+    with pytest.raises(ValueError, match="'Label' is used twice"):
+        write_spatial_graph(tmp_path / "dup.am", graph)
+
+    # A file from another program: rename one field in the text we write.
+    graph.edge_attributes = {"Other": graph.edge_attributes["Label"]}
     write_spatial_graph(tmp_path / "dup.am", graph)
+    text = (tmp_path / "dup.am").read_text().replace("int Other", "int Label")
+    (tmp_path / "dup.am").write_text(text)
     with pytest.raises(ValueError, match="'Label' \\(on VERTEX and EDGE\\)"):
         read_spatial_graph(tmp_path / "dup.am")
 

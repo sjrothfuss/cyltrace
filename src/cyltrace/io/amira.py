@@ -10,8 +10,6 @@ data is returned with shape ``(z, y, x)`` (x varies fastest on disk), matching
 ``mrcfile``; spatial graph coordinates are ``(x, y, z)`` triples.
 """
 
-from __future__ import annotations
-
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -88,6 +86,7 @@ def read_amiramesh(path: str | Path) -> AmiraMesh:
     # Header text only: data offsets below always refer to the raw bytes.
     header = raw[:marker].decode("latin-1").replace("\r\n", "\n")
 
+    # Sizes in the file's order: Lattice -> (nx, ny, nz); VERTEX, EDGE, ... -> (n,)
     defines = {
         name: tuple(int(n) for n in dims.split())
         for name, dims in _DEFINE_RE.findall(header)
@@ -146,11 +145,11 @@ def read_amiramesh(path: str | Path) -> AmiraMesh:
             )
 
         if location == "Lattice":
-            shape = tuple(reversed(defines[location]))
+            shape = tuple(reversed(defines[location]))  # (nx, ny, nz) -> (z, y, x)
         else:
             shape = (n_elements,)
         if n_comp > 1:
-            shape = shape + (n_comp,)
+            shape = shape + (n_comp,)  # (z, y, x, c) or (n, c)
         mesh.fields[name] = values.reshape(shape)
         mesh.locations[name] = location
     return mesh
@@ -259,24 +258,24 @@ class AmiraLattice:
 
     @property
     def shape_xyz(self) -> tuple[int, int, int]:
-        nz, ny, nx = self.data.shape[:3]
+        nz, ny, nx = self.data.shape[:3]  # (z, y, x) or (z, y, x, c)
         return nx, ny, nz
 
     @property
     def origin(self) -> np.ndarray:
         """Centre of voxel (0, 0, 0) as ``(x, y, z)``, in ``units``."""
-        return np.asarray(self.bounding_box[0::2], dtype=float)
+        return np.asarray(self.bounding_box[0::2], dtype=float)  # mins: (x, y, z)
 
     @property
     def voxel_size(self) -> np.ndarray:
         """Voxel spacing as ``(x, y, z)``, in ``units``. Needs ≥ 2 voxels per axis."""
-        n = np.asarray(self.shape_xyz)
+        n = np.asarray(self.shape_xyz)  # (nx, ny, nz)
         if (n < 2).any():
             raise ValueError(
                 f"voxel size undefined for lattice of shape {tuple(n)} (x, y, z)"
             )
         bbox = np.asarray(self.bounding_box, dtype=float)
-        return (bbox[1::2] - bbox[0::2]) / (n - 1)
+        return (bbox[1::2] - bbox[0::2]) / (n - 1)  # (max - min) / gaps: (x, y, z)
 
 
 def read_lattice(path: str | Path, field_name: str | None = None) -> AmiraLattice:
@@ -333,7 +332,7 @@ def write_lattice(path: str | Path, lattice: AmiraLattice) -> None:
     type_name = _amira_type(data.dtype)
     n_comp = data.shape[3] if data.ndim == 4 else 1
     type_decl = f"{type_name}[{n_comp}]" if n_comp > 1 else type_name
-    nx, ny, nz = data.shape[2], data.shape[1], data.shape[0]
+    nz, ny, nx = data.shape[:3]  # (z, y, x) or (z, y, x, c)
     bbox = " ".join(f"{v:.9g}" for v in lattice.bounding_box)
 
     header = (
@@ -348,6 +347,7 @@ def write_lattice(path: str | Path, lattice: AmiraLattice) -> None:
         f"Lattice {{ {type_decl} Data }} @1\n\n"
         "# Data section follows\n@1\n"
     )
+    # C order of (z, y, x[, c]): x varies fastest on disk, as Amira expects.
     payload = np.ascontiguousarray(data, dtype=data.dtype.newbyteorder("<")).tobytes()
     Path(path).write_bytes(header.encode("latin-1") + payload + b"\n")
 
@@ -439,6 +439,7 @@ def read_spatial_graph(path: str | Path) -> SpatialGraph:
         raise ValueError(
             f"{path}: ContentType is {content!r}, expected 'HxSpatialGraph'"
         )
+    # Checked here, not in validate(): without them there is no graph to validate.
     missing = _GRAPH_CORE_FIELDS - mesh.fields.keys()
     if missing:
         raise ValueError(f"{path}: spatial graph missing fields {sorted(missing)}")
@@ -449,10 +450,10 @@ def read_spatial_graph(path: str | Path) -> SpatialGraph:
             attrs[location][name] = mesh.fields[name]
 
     graph = SpatialGraph(
-        vertices=mesh.fields["VertexCoordinates"].astype(float),
-        edges=mesh.fields["EdgeConnectivity"].astype(np.int64),
-        num_edge_points=mesh.fields["NumEdgePoints"].astype(np.int64),
-        points=mesh.fields["EdgePointCoordinates"].astype(float),
+        vertices=mesh.fields["VertexCoordinates"].astype(float),  # (V, xyz)
+        edges=mesh.fields["EdgeConnectivity"].astype(np.int64),  # (E, start end)
+        num_edge_points=mesh.fields["NumEdgePoints"].astype(np.int64),  # (E,)
+        points=mesh.fields["EdgePointCoordinates"].astype(float),  # (P, xyz)
         vertex_attributes=attrs["VERTEX"],
         edge_attributes=attrs["EDGE"],
         point_attributes=attrs["POINT"],
@@ -483,6 +484,11 @@ def write_spatial_graph(path: str | Path, graph: SpatialGraph) -> None:
         for name, values in attrs.items():
             if name in _GRAPH_CORE_FIELDS:
                 raise ValueError(f"attribute name {name!r} is reserved")
+            if any(name == other for _, other, _ in sections):
+                raise ValueError(
+                    f"attribute name {name!r} is used twice; names must be unique "
+                    "across vertices, edges and points"
+                )
             sections.append((location, name, np.asarray(values)))
 
     lines = [
