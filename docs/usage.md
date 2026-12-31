@@ -180,7 +180,7 @@ lines = trace_lines(result.correlation, result.orientation_index,
 labels = lines_to_label_volume(lines, result.correlation.shape)
 ```
 
-`cyltrace.io.star.write_lines_star` and `cyltrace.io.mrc.write_mrc_lattice`
+`cyltrace.io.star.write_lines_star` and `cyltrace.io.mrc.write_mrc`
 write the files the commands produce.
 
 To trace Amira's fields instead, read them with

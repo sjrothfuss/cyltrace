@@ -1,22 +1,16 @@
-"""MRC volumes as lattices (the container used for the Amira fields).
+"""Read and write MRC volumes with their voxel size and origin.
 
-MRC headers hold the voxel size and origin in Angstrom. Lattices are read
-in nm (the unit of the command line and of Amira's own files) and converted
-to Angstrom on write.
+MRC headers hold both in Angstrom; here they are in nm, the unit of the command
+line.
 """
 
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
-
-from cyltrace.io.amira import AmiraLattice
-
-ANGSTROM_PER_UNIT = {
-    "angstrom": 1.0, "a": 1.0, "å": 1.0, "nm": 10.0, "um": 1e4, "µm": 1e4,
-}  # fmt: skip
 
 #: IMOD's header stamp (bytes 152-155) and its "bytes are signed" flag (bit 1
 #: of the int32 at bytes 156-159). IMOD >= 4.8.24 writes signed bytes so marked.
@@ -62,8 +56,10 @@ def detect_byte_sign(header, data) -> tuple[str, str, bool]:
     )
 
 
-def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLattice:
-    """Read a 3-D MRC as a lattice in nm.
+def read_mrc(
+    path: str | Path, byte_sign: str | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read a 3-D MRC.
 
     Args:
         path: ``.mrc``/``.rec`` file; data shape ``(z, y, x)``.
@@ -72,10 +68,9 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
             ``detect_byte_sign`` (warning if that has to guess).
 
     Returns:
-        Lattice with ``bounding_box`` from the header origin and voxel size
-        (origin = centre of voxel 0), converted from Angstrom to nm, and
-        ``units = "nm"``. A header without a voxel size gives voxel size 0:
-        callers must supply one.
+        ``(data, voxel_size, origin)``: the ``(z, y, x)`` array, the voxel size
+        ``(x, y, z)`` in nm (0 where the header has none: callers must supply
+        one) and the centre of voxel 0 ``(x, y, z)`` in nm.
 
     Raises:
         ValueError: Not 3-D.
@@ -96,33 +91,33 @@ def read_mrc_lattice(path: str | Path, byte_sign: str | None = None) -> AmiraLat
         raise ValueError(f"{path} is not a 3-D volume")
     if data.dtype.itemsize == 1:
         data = data.view(np.uint8 if byte_sign == "unsigned" else np.int8)
-    voxel = np.maximum(voxel, 0) / 10  # Angstrom -> nm
-    origin = origin / 10
-    nz, ny, nx = data.shape
-    bbox = []
-    for o, v, n in zip(origin, voxel, (nx, ny, nz)):
-        bbox += [float(o), float(o + v * (n - 1))]
-    return AmiraLattice(data, tuple(bbox), "nm")
+    # Angstrom -> nm, in float64: the header's float32 would round again.
+    voxel, origin = voxel.astype(float) / 10, origin.astype(float) / 10
+    return data, np.maximum(voxel, 0), origin
 
 
-def write_mrc_lattice(
-    path: str | Path, lattice: AmiraLattice, label: str | None = None
+def write_mrc(
+    path: str | Path,
+    data: np.ndarray,
+    pixel_size: float,
+    origin: Sequence[float] = (0.0, 0.0, 0.0),
+    label: str | None = None,
 ) -> None:
-    """Write a 3-D lattice as MRC, with voxel size and origin in Angstrom.
+    """Write a 3-D volume as MRC, with voxel size and origin in Angstrom.
 
-    Lattice coordinates are converted from ``lattice.units`` (nm, um, Angstrom).
-    With unknown or missing units a warning is issued and the coordinates are
-    written unconverted.
-
-    Data types: ``uint8`` is stored as 16-bit (MRC mode 0 has no unsigned
-    byte), ``float64`` as ``float32``; ``int8``, ``int16``, ``uint16`` and
-    ``float32`` as they are. Other types are an error.
-
-    ``label`` is added to the header's text labels (at most 80 characters).
+    Args:
+        path: File to write; replaced if it exists.
+        data: ``(z, y, x)`` array. ``uint8`` is stored as 16-bit (MRC mode 0
+            has no unsigned byte), ``float64`` as ``float32``; ``int8``,
+            ``int16``, ``uint16`` and ``float32`` as they are. Other types are
+            an error.
+        pixel_size: Voxel size (isotropic), nm.
+        origin: Centre of voxel 0 ``(x, y, z)``, nm.
+        label: Added to the header's text labels (at most 80 characters).
     """
     import mrcfile
 
-    data = np.asarray(lattice.data)
+    data = np.asarray(data)
     if data.ndim != 3:
         raise ValueError(f"MRC data must be (z, y, x), got shape {data.shape}")
     if data.dtype == np.uint8:
@@ -131,18 +126,9 @@ def write_mrc_lattice(
         data = data.astype(np.float32)
     elif data.dtype not in (np.int8, np.int16, np.uint16, np.float32):
         raise ValueError(f"dtype {data.dtype} has no MRC equivalent")
-    scale = ANGSTROM_PER_UNIT.get((lattice.units or "").lower())
-    if scale is None:
-        warnings.warn(
-            f"unknown units {lattice.units!r}; {path} gets voxel size and origin "
-            "in the input's units, not Angstrom",
-            stacklevel=2,
-        )
-        scale = 1.0
     with mrcfile.new(path, overwrite=True) as mrc:
         mrc.set_data(data)
-        mrc.voxel_size = tuple(float(v) * scale for v in lattice.voxel_size)
-        # Origin = centre of voxel 0, as read_mrc_lattice reads it.
-        mrc.header.origin = tuple(float(o) * scale for o in lattice.origin)
+        mrc.voxel_size = pixel_size * 10  # nm -> Angstrom
+        mrc.header.origin = tuple(float(o) * 10 for o in origin)  # (x, y, z)
         if label is not None:
             mrc.add_label(label)

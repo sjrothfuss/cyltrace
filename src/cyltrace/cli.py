@@ -22,17 +22,13 @@ from cyltrace.correlate import (
 )
 from cyltrace.downsample import InputGrid, downsample, downsample_mask
 from cyltrace.io.amira import (
+    ANGSTROM_PER_UNIT,
     AmiraLattice,
     read_lattice,
     write_lattice,
     write_spatial_graph,
 )
-from cyltrace.io.mrc import (
-    ANGSTROM_PER_UNIT,
-    detect_byte_sign,
-    read_mrc_lattice,
-    write_mrc_lattice,
-)
+from cyltrace.io.mrc import detect_byte_sign, read_mrc, write_mrc
 from cyltrace.io.star import write_lines_star
 from cyltrace.presets import SPECIES_PRESETS
 from cyltrace.trace import (
@@ -358,11 +354,18 @@ def _estimate(volume, tile_size=512, band=None, device="cpu", hint=""):
         raise SystemExit(f"error: {err}{hint}") from None
 
 
-def _read_volume(path: str) -> AmiraLattice:
-    """Read a tomogram as an AmiraLattice (MRC voxel size in Angstrom); the
-    sign of byte MRCs is detected and logged."""
+def _read_volume(
+    path: str, angpix: float | None
+) -> tuple[np.ndarray, float, np.ndarray]:
+    """Read a tomogram, ``.am`` or MRC by extension; the sign of byte MRCs is
+    detected and logged.
+
+    Returns:
+        ``(data, pixel_size, origin)``: the ``(z, y, x)`` array, the pixel size
+        in nm and the centre of voxel 0 ``(x, y, z)`` in nm.
+    """
     if Path(path).suffix.lower() == ".am":
-        return read_lattice(path)
+        return _read_am(path, angpix)
     import mrcfile
 
     sign = None
@@ -370,59 +373,75 @@ def _read_volume(path: str) -> AmiraLattice:
         if mrc.data is not None and mrc.data.dtype.itemsize == 1:
             sign = _byte_sign(path, mrc.header, mrc.data)
     try:
-        return read_mrc_lattice(path, sign)
+        data, voxel, origin = read_mrc(path, sign)
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
+    return data, *_pixel_size_and_origin(path, voxel, origin, angpix)
 
 
-def _in_nm(lattice: AmiraLattice, path: str, angpix: float | None) -> AmiraLattice:
-    """``lattice`` with coordinates in nm and isotropic voxels.
-
-    The pixel size is ``angpix`` (Angstrom) if given, which keeps the origin's
-    position in voxels (0 if the header has no pixel size); otherwise it is the
-    header's, converted from the lattice's units. Unknown units or a missing
-    pixel size are an error without ``angpix``; a pixel size of exactly 1 A (a
-    common default for an unset header) is a warning.
-    """
-    voxel = lattice.voxel_size  # file units; 0 if the header has none
-    if angpix is not None:
-        if not angpix > 0:
-            raise SystemExit(f"error: --angpix must be positive, got {angpix:g}")
-        nm = angpix / 10
-        origin = np.divide(lattice.origin, voxel, out=np.zeros(3), where=voxel > 0)
-    else:
-        scale = ANGSTROM_PER_UNIT.get((lattice.units or "").lower())
-        if scale is None:
+def _read_am(path: str, angpix: float | None) -> tuple[np.ndarray, float, np.ndarray]:
+    """``_read_volume`` for ``.am`` files, converting their unit to nm. Without
+    ``angpix``, an unknown unit is an error."""
+    lattice = read_lattice(path)
+    scale = ANGSTROM_PER_UNIT.get((lattice.units or "").lower())
+    if scale is None:
+        if angpix is None:
             raise SystemExit(
                 f"error: {path}: unknown length unit {lattice.units!r}; pass "
                 "--angpix (pixel size in Angstrom)"
             )
-        if not np.all(voxel > 0):
-            raise SystemExit(
-                f"error: {path} has no pixel size in its header; pass --angpix "
-                "(pixel size in Angstrom)"
-            )
-        if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
-            raise SystemExit(
-                f"error: {path}: voxel size must be isotropic, got {voxel}; pass "
-                "--angpix to override"
-            )
-        if abs(voxel[0] * scale - 1) < 1e-6:
-            print(
-                f"warning: {path} has a pixel size of exactly 1 A in its header, "
-                "a common default for an unset one; if it is wrong, pass "
-                "--angpix (pixel size in Angstrom)",
-                file=sys.stderr,
-            )
-        nm = float(voxel[0]) * scale / 10
-        origin = lattice.origin / voxel
-    return _on_grid(lattice.data, origin * nm, nm)
+        scale = 10.0  # any value: with angpix only origin / voxel size matters
+    voxel, origin = lattice.voxel_size * scale / 10, lattice.origin * scale / 10
+    return lattice.data, *_pixel_size_and_origin(path, voxel, origin, angpix)
 
 
-def _pixel_size_note(lattice: AmiraLattice, angpix: float | None) -> str:
+def _pixel_size_and_origin(
+    path: str, voxel: np.ndarray, origin: np.ndarray, angpix: float | None
+) -> tuple[float, np.ndarray]:
+    """Pixel size and origin ``(x, y, z)`` to use, in nm, from the header's.
+
+    The pixel size is ``angpix`` (Angstrom) if given, which keeps the origin's
+    position in voxels (0 if the header has no pixel size); otherwise it is the
+    header's ``voxel`` ``(x, y, z)``. A missing or anisotropic one is an error
+    without ``angpix``; a pixel size of exactly 1 A (a common default for an
+    unset header) is a warning.
+    """
+    if angpix is not None:
+        if not angpix > 0:
+            raise SystemExit(f"error: --angpix must be positive, got {angpix:g}")
+        nm = angpix / 10
+        return nm, np.divide(origin, voxel, out=np.zeros(3), where=voxel > 0) * nm
+    if not np.all(voxel > 0):
+        raise SystemExit(
+            f"error: {path} has no pixel size in its header; pass --angpix "
+            "(pixel size in Angstrom)"
+        )
+    if abs(voxel.max() - voxel.min()) > 1e-4 * voxel.max():
+        raise SystemExit(
+            f"error: {path}: voxel size must be isotropic, got {voxel} nm; pass "
+            "--angpix to override"
+        )
+    if abs(voxel[0] * 10 - 1) < 1e-6:
+        print(
+            f"warning: {path} has a pixel size of exactly 1 A in its header, "
+            "a common default for an unset one; if it is wrong, pass "
+            "--angpix (pixel size in Angstrom)",
+            file=sys.stderr,
+        )
+    return float(voxel[0]), origin
+
+
+def _write_am(path: str, data: np.ndarray, nm: float, origin: np.ndarray) -> None:
+    """Write ``(z, y, x)`` data as an Amira lattice; pixel size and origin in nm."""
+    last = origin + (np.array(data.shape[::-1]) - 1) * nm  # last voxel (x, y, z)
+    bbox = tuple(float(v) for pair in zip(origin, last) for v in pair)
+    write_lattice(path, AmiraLattice(data, bbox, "nm"))
+
+
+def _pixel_size_note(nm: float, angpix: float | None) -> str:
     """``"pixel size X A (header)"`` or ``(--angpix)``, for the log."""
     source = "--angpix" if angpix is not None else "header"
-    return f"pixel size {lattice.voxel_size[0] * 10:.4g} A ({source})"
+    return f"pixel size {nm * 10:.4g} A ({source})"
 
 
 def _warn_if_implausible(
@@ -490,13 +509,6 @@ def _downsampling_factor(args, nm_per_voxel: float) -> float:
     target = SPECIES_PRESETS[args.species].downsample_to if args.species else None
     factor = target / nm_per_voxel if target else 1.0
     return factor if factor >= _MIN_AUTO_DOWNSAMPLING else 1.0
-
-
-def _on_grid(data: np.ndarray, first: np.ndarray, nm: float) -> AmiraLattice:
-    """``data`` as a lattice in nm: voxel 0 centred at ``first`` ``(x, y, z)``."""
-    last = first + (np.array(data.shape[::-1]) - 1) * nm
-    bbox = tuple(float(v) for pair in zip(first, last) for v in pair)
-    return AmiraLattice(data, bbox, "nm")
 
 
 def _read_exclusion_mask(path: str, shape) -> np.ndarray:
@@ -597,16 +609,19 @@ def _run_correlate(args) -> int:
     return 0
 
 
-def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
+def _correlate(
+    args,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray, InputGrid | None]:
     """Correlate and write the fields. Fills ``args.output_prefix`` and unset
     template options (``--species`` preset or defaults) in place.
 
     Returns:
-        The correlation and orientation-code lattices, in nm (``run`` traces
-        them directly), and the input's grid if it was downsampled, else None.
+        ``(corr, codes, pixel_size, origin, grid)``, which ``run`` traces
+        directly: the correlation and orientation-code fields, their pixel size
+        and origin ``(x, y, z)`` in nm, and the input's grid if it was
+        downsampled, else None.
     """
-    image = _in_nm(_read_volume(args.input), args.input, args.angpix)
-    voxel = image.voxel_size
+    image, nm, origin = _read_volume(args.input, args.angpix)
     if args.output_prefix is None:
         args.output_prefix = str(Path(args.input).with_suffix(""))
     _apply_species(
@@ -620,8 +635,8 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
             "--outer-radius": args.outer_radius,
             "--mask-radius": args.mask_radius,
         },
-        float(voxel[0]),
-        image.data.shape,
+        nm,
+        image.shape,
         args.angpix,
     )
     template = CylinderTemplate(
@@ -631,25 +646,24 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
         inner_radius=args.inner_radius,
         contrast=args.contrast,
     )
-    nm = float(voxel[0])
     factor = _downsampling_factor(args, nm)
-    grid = InputGrid(image.data.shape, factor) if factor > 1 else None
+    grid = InputGrid(image.shape, factor) if factor > 1 else None
     _check_template_fits(
-        template, nm * factor, grid.coarse_shape if grid else image.data.shape
+        template, nm * factor, grid.coarse_shape if grid else image.shape
     )
     devices = _devices(args.device)
     exclude = None
     if args.mask:
-        exclude = _read_exclusion_mask(args.mask, image.data.shape)
+        exclude = _read_exclusion_mask(args.mask, image.shape)
         print(
             f"Mask {args.mask}: {exclude.mean():.1%} of voxels excluded",
             file=sys.stderr,
         )
     # Before downsampling: the estimate is validated on full reconstructions.
-    wedge = _correlate_wedge(args, image.data, devices[0])
+    wedge = _correlate_wedge(args, image, devices[0])
     print(
-        f"Volume {image.shape_xyz} (x, y, z), "
-        f"{_pixel_size_note(image, args.angpix)}; "
+        f"Volume {image.shape[::-1]} (x, y, z), "
+        f"{_pixel_size_note(nm, args.angpix)}; "
         f"wedge: {wedge.model if wedge else 'none'}"
         + (f" ({min(wedge.tilt_angles):.1f} to {max(wedge.tilt_angles):.1f} deg, "
            f"{len(wedge.tilt_angles)} tilts, axis {wedge.tilt_axis}, "
@@ -658,9 +672,9 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
     )  # fmt: skip
     start = time.time()
     if grid:
-        first = image.origin + grid.to_input(np.zeros(3)) * nm
+        origin = origin + grid.to_input(np.zeros(3)) * nm  # centre of coarse voxel 0
         nm *= factor
-        image = _on_grid(downsample(image.data, factor, devices[0]), first, nm)
+        image = downsample(image, factor, devices[0])
         if exclude is not None:
             exclude = downsample_mask(exclude, factor, devices[0])
         print(f"Correlating at {nm * 10:.4g} A per voxel", file=sys.stderr)
@@ -682,7 +696,7 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
 
     try:
         result = cylinder_correlation(
-            image.data,
+            image,
             template,
             nm,
             angular_sampling=args.angular_sampling,
@@ -702,23 +716,21 @@ def _correlate(args) -> tuple[AmiraLattice, AmiraLattice, InputGrid | None]:
         )
     cc = result.correlation_bytes()
     prefix = args.output_prefix
-    cc_lattice = AmiraLattice(cc, image.bounding_box, image.units)
-    codes_lattice = AmiraLattice(codes, image.bounding_box, image.units)
     written = [f"{prefix}_CorrelationField.mrc", f"{prefix}_OrientationField.mrc"]
     label = grid.to_label() if grid else None  # for a later 'cyltrace trace'
-    write_mrc_lattice(written[0], cc_lattice, label)
-    write_mrc_lattice(written[1], codes_lattice, label)
+    write_mrc(written[0], cc, nm, origin, label)
+    write_mrc(written[1], codes, nm, origin, label)
     if args.amira:
         written += [f"{prefix}_CorrelationField.am", f"{prefix}_OrientationField.am"]
-        write_lattice(written[2], cc_lattice)
-        write_lattice(written[3], codes_lattice)
+        _write_am(written[2], cc, nm, origin)
+        _write_am(written[3], codes, nm, origin)
     print(
         f"{len(result.orientations)} orientations on {devices} in "
         f"{time.time() - start:.1f} s; max CC {result.correlation.max():.3f} -> "
         + ", ".join(written),
         file=sys.stderr,
     )
-    return cc_lattice, codes_lattice, grid
+    return cc, codes, nm, origin, grid
 
 
 def _add_trace_parser(sub) -> None:
@@ -830,14 +842,19 @@ def _add_run_parser(sub) -> None:
 
 def _run_run(args) -> int:
     """``cyltrace run``: correlate, then trace the fields in memory (in nm)."""
-    corr, orient, grid = _correlate(args)
-    return _trace(args, corr, orient, grid)  # args.output_prefix set by _correlate
+    corr, orient, nm, origin, grid = _correlate(args)
+    return _trace(
+        args, corr, orient, nm, origin, grid
+    )  # args.output_prefix set by _correlate
 
 
-def _read_field(path: str) -> AmiraLattice:
-    """Read a correlation or orientation field, ``.am`` or MRC by extension."""
+def _read_field(
+    path: str, angpix: float | None
+) -> tuple[np.ndarray, float, np.ndarray]:
+    """Read a correlation or orientation field, ``.am`` or MRC by extension, as
+    ``_read_volume`` does."""
     if Path(path).suffix.lower() == ".am":
-        return read_lattice(path)
+        return _read_am(path, angpix)
     import mrcfile
 
     with mrcfile.open(path, permissive=True, header_only=True) as mrc:
@@ -848,11 +865,11 @@ def _read_field(path: str) -> AmiraLattice:
                 "so convert it to 16-bit first"
             )
     try:
-        lattice = read_mrc_lattice(path)
-        lattice.data = np.require(lattice.data, requirements="W")  # torch wants this
-        return lattice
+        data, voxel, origin = read_mrc(path)
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
+    data = np.require(data, requirements="W")  # torch wants this
+    return data, *_pixel_size_and_origin(path, voxel, origin, angpix)
 
 
 def _read_input_grid(path: str, shape) -> InputGrid | None:
@@ -876,9 +893,11 @@ def _read_input_grid(path: str, shape) -> InputGrid | None:
 
 def _run_trace(args) -> int:
     """``cyltrace trace``. Fills ``args.output_prefix`` in place."""
-    corr = _in_nm(_read_field(args.correlation), args.correlation, args.angpix)
-    orient = _in_nm(_read_field(args.orientation), args.orientation, args.angpix)
-    if not np.allclose(corr.bounding_box, orient.bounding_box, rtol=1e-4, atol=1e-6):
+    corr, nm, origin = _read_field(args.correlation, args.angpix)
+    orient, orient_nm, orient_origin = _read_field(args.orientation, args.angpix)
+    if not np.allclose(
+        [nm, *origin], [orient_nm, *orient_origin], rtol=1e-4, atol=1e-6
+    ):
         raise SystemExit(
             "error: the correlation and orientation fields have different "
             "pixel sizes or origins"
@@ -887,28 +906,33 @@ def _run_trace(args) -> int:
         stem = Path(args.correlation).with_suffix("").name
         stem = stem.removesuffix("_CorrelationField")
         args.output_prefix = str(Path(args.correlation).with_name(stem))
-    grid = _read_input_grid(args.correlation, corr.data.shape)
-    return _trace(args, corr, orient, grid)
+    grid = _read_input_grid(args.correlation, corr.shape)
+    return _trace(args, corr, orient, nm, origin, grid)
 
 
 def _trace(
-    args, corr: AmiraLattice, orient: AmiraLattice, grid: InputGrid | None = None
+    args,
+    corr: np.ndarray,
+    orient: np.ndarray,
+    nm: float,
+    origin: np.ndarray,
+    grid: InputGrid | None = None,
 ) -> int:
-    """Trace lines through the fields (lattices in nm) and write them under
-    ``args.output_prefix``, on the input's ``grid`` if the fields were
-    downsampled. Fills unset tracing options (``--species`` preset
-    or defaults) and unset thresholds (80 % / 70 % of the correlation maximum)
-    in place."""
-    if corr.data.shape != orient.data.shape:
+    """Trace lines through the fields and write them under ``args.output_prefix``.
+
+    ``nm`` and ``origin`` ``(x, y, z)`` are the fields' pixel size and origin in
+    nm. The lines are written on the input's ``grid`` if the fields were
+    downsampled. Fills unset tracing options (``--species`` preset or defaults)
+    and unset thresholds (80 % / 70 % of the correlation maximum) in place."""
+    if corr.shape != orient.shape:
         raise SystemExit(
-            f"error: correlation {corr.data.shape} and orientation "
-            f"{orient.data.shape} shapes differ"
+            f"error: correlation {corr.shape} and orientation "
+            f"{orient.shape} shapes differ"
         )
-    if orient.data.dtype.kind not in "ui" or orient.data.dtype.itemsize > 2:
+    if orient.dtype.kind not in "ui" or orient.dtype.itemsize > 2:
         raise SystemExit(
-            f"error: expected ushort orientation codes, got {orient.data.dtype}"
+            f"error: expected ushort orientation codes, got {orient.dtype}"
         )
-    voxel = corr.voxel_size
     _apply_species(
         args,
         required=("cone_length",),
@@ -921,11 +945,11 @@ def _trace(
     )
     _warn_if_implausible(
         {"--cone-length": args.cone_length},
-        float(voxel[0]),
-        corr.data.shape,
+        nm,
+        corr.shape,
         args.angpix,
     )
-    peak = float(corr.data.max())
+    peak = float(corr.max())
     for name, flag, fraction in (
         ("min_seed", "--min-seed", 0.8),
         ("min_continuation", "--min-continuation", 0.7),
@@ -953,19 +977,19 @@ def _trace(
         min_length=args.min_length,
     )
     print(
-        f"Volume {corr.shape_xyz} (x, y, z), {_pixel_size_note(corr, args.angpix)}; "
-        f"correlation range {corr.data.min()}–{corr.data.max()}",
+        f"Volume {corr.shape[::-1]} (x, y, z), {_pixel_size_note(nm, args.angpix)}; "
+        f"correlation range {corr.min()}–{corr.max()}",
         file=sys.stderr,
     )
     start = time.time()
     report, finish = _trace_reporter()
     try:
         lines = trace_lines(
-            corr.data,
-            orient.data,
+            corr,
+            orient,
             orientation_code_table(),
             params,
-            float(voxel[0]),
+            nm,
             device=devices[0],
             progress=report,
         )
@@ -974,7 +998,7 @@ def _trace(
     finally:
         finish()
     # From here on: the grid the lines are written on.
-    nm, origin, shape = float(voxel[0]), corr.origin, corr.data.shape
+    shape = corr.shape
     if grid:
         lines = grid.lines_to_input(lines)
         nm /= grid.factor
@@ -984,7 +1008,7 @@ def _trace(
     pixel_size = nm * 10  # nm -> Angstrom
     written = []
     if args.amira:  # first: the full-resolution result survives any later error
-        graph = lines_to_spatial_graph(lines, origin, nm, corr.units)
+        graph = lines_to_spatial_graph(lines, origin, nm, "nm")
         write_spatial_graph(f"{prefix}.am", graph)
         written.append(f"{prefix}.am")
     write_lines_star(f"{prefix}.star", lines, pixel_size)
@@ -1013,7 +1037,7 @@ def _trace(
                 f"{prefix}.mrc"
             ) from None
         raise
-    write_mrc_lattice(f"{prefix}.mrc", _on_grid(labels, origin, nm))
+    write_mrc(f"{prefix}.mrc", labels, nm, origin)
     written.append(f"{prefix}.mrc")
     print("-> " + ", ".join(written), file=sys.stderr)
     return 0

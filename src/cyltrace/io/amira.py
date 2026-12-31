@@ -16,6 +16,11 @@ from pathlib import Path
 
 import numpy as np
 
+#: Length units found in ``.am`` files (compare in lower case).
+ANGSTROM_PER_UNIT = {
+    "angstrom": 1.0, "a": 1.0, "å": 1.0, "nm": 10.0, "um": 1e4, "µm": 1e4,
+}  # fmt: skip
+
 _DATA_MARKER = b"# Data section follows"
 
 # Amira type name -> numpy dtype (without byte order)

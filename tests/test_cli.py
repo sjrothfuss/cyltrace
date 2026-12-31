@@ -160,17 +160,17 @@ def _correlate_args(tmp_path, src, *extra, wedge="none"):
 def test_correlate_then_trace(tmp_path, capsys):
     _tube_mrc(tmp_path / "tomo.mrc")
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc")) == 0
-    from cyltrace.io.mrc import read_mrc_lattice
+    from cyltrace.io.mrc import read_mrc
 
     # By default: MRC fields only, no Amira files.
     assert not list(tmp_path.glob("*.am"))
-    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc")
-    codes = read_mrc_lattice(tmp_path / "out_OrientationField.mrc")
+    cc, voxel_size, _ = read_mrc(tmp_path / "out_CorrelationField.mrc")
+    codes, _, _ = read_mrc(tmp_path / "out_OrientationField.mrc")
     # MRC has no unsigned byte: the byte-scale CC (0-255) is stored as uint16.
-    assert cc.data.dtype == np.uint16 and cc.data.max() <= 255
-    assert codes.data.dtype == np.uint16
-    np.testing.assert_allclose(cc.voxel_size, 1.0)  # nm
-    assert cc.data[16, 20, 24] > 0.5 * 255
+    assert cc.dtype == np.uint16 and cc.max() <= 255
+    assert codes.dtype == np.uint16
+    np.testing.assert_allclose(voxel_size, 1.0)  # nm
+    assert cc[16, 20, 24] > 0.5 * 255
     assert main(
         [
             "trace",
@@ -190,7 +190,7 @@ def test_correlate_then_trace(tmp_path, capsys):
 
 def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
     from cyltrace.io.amira import read_lattice
-    from cyltrace.io.mrc import read_mrc_lattice
+    from cyltrace.io.mrc import read_mrc
 
     _tube_mrc(tmp_path / "tomo.mrc")
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--amira")) == 0
@@ -200,11 +200,12 @@ def test_correlate_amira_flag_also_writes_matching_am_fields(tmp_path, capsys):
         ("OrientationField", np.uint16),
     ):
         am = read_lattice(tmp_path / f"out_{name}.am")
-        mrc = read_mrc_lattice(tmp_path / f"out_{name}.mrc")
+        data, voxel_size, origin = read_mrc(tmp_path / f"out_{name}.mrc")
         assert am.data.dtype == dtype
-        np.testing.assert_array_equal(am.data, mrc.data)
-        assert am.units == mrc.units == "nm"
-        np.testing.assert_allclose(am.bounding_box, mrc.bounding_box)
+        np.testing.assert_array_equal(am.data, data)
+        assert am.units == "nm"
+        np.testing.assert_allclose(am.voxel_size, voxel_size)
+        np.testing.assert_allclose(am.origin, origin)
 
 
 def test_correlate_with_slice_wedge(tmp_path):
@@ -216,9 +217,9 @@ def test_correlate_with_slice_wedge(tmp_path):
         str(tlt),
     )  # fmt: skip
     assert main(args) == 0
-    from cyltrace.io.mrc import read_mrc_lattice
+    from cyltrace.io.mrc import read_mrc
 
-    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
+    cc, _, _ = read_mrc(tmp_path / "out_CorrelationField.mrc")
     assert cc.dtype == np.uint16 and 0.5 * 255 < cc.max() <= 255  # 255 x CC
 
 
@@ -276,9 +277,9 @@ def test_correlate_mask_zeroes_masked_region(tmp_path, capsys):
     )  # fmt: skip
     assert main(args) == 0
     assert "37.5% of voxels excluded" in capsys.readouterr().err
-    from cyltrace.io.mrc import read_mrc_lattice
+    from cyltrace.io.mrc import read_mrc
 
-    cc = read_mrc_lattice(tmp_path / "out_CorrelationField.mrc").data
+    cc, _, _ = read_mrc(tmp_path / "out_CorrelationField.mrc")
     assert np.all(cc[:, :, 30:] == 0)
     assert cc[16, 20, 20] > 0.5 * 255
 
@@ -294,17 +295,17 @@ def test_correlate_mask_errors(tmp_path):
     byte_mask = np.zeros(vol.shape, np.int8)
     byte_mask[:, :, 30:] = -1  # 255 read unsigned
     _mask_mrc(tmp_path / "bytes.mrc", byte_mask)
-    from cyltrace.io.mrc import read_mrc_lattice as read_lattice
+    from cyltrace.io.mrc import read_mrc
 
     cc_path = tmp_path / "out_CorrelationField.mrc"
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                                 str(tmp_path / "bytes.mrc"))) == 0  # fmt: skip
-    assert not read_lattice(cc_path).data[:, :, 30:].any()
-    assert read_lattice(cc_path).data[16, 20, 20] > 0
+    assert not read_mrc(cc_path)[0][:, :, 30:].any()
+    assert read_mrc(cc_path)[0][16, 20, 20] > 0
     _mask_mrc(tmp_path / "binary.mrc", (byte_mask != 0).astype(np.int8))
     assert main(_correlate_args(tmp_path, tmp_path / "tomo.mrc", "--mask",
                                 str(tmp_path / "binary.mrc"))) == 0  # fmt: skip
-    assert not read_lattice(cc_path).data[:, :, 30:].any()
+    assert not read_mrc(cc_path)[0][:, :, 30:].any()
 
 
 TILTS = np.arange(-52.0, 46.0, 4.0)

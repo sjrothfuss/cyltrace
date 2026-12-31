@@ -1,60 +1,68 @@
 import numpy as np
 import pytest
 
-from cyltrace.io.amira import AmiraLattice
-from cyltrace.io.mrc import read_mrc_lattice, write_mrc_lattice
+from cyltrace.io.mrc import read_mrc, write_mrc
+
+PIXEL, ORIGIN = 2.0, (4.0, 6.0, 8.0)  # nm
 
 
-def _lattice(dtype, units="nm"):
-    data = (np.arange(4 * 5 * 6) % 251).reshape(4, 5, 6).astype(dtype)
-    # voxel 2 nm; origin (4, 6, 8) nm
-    bbox = (4.0, 4.0 + 2 * 5, 6.0, 6.0 + 2 * 4, 8.0, 8.0 + 2 * 3)
-    return AmiraLattice(data, bbox, units)
+def _volume(dtype):
+    return (np.arange(4 * 5 * 6) % 251).reshape(4, 5, 6).astype(dtype)
 
 
 @pytest.mark.parametrize("dtype", [np.uint16, np.int16, np.float32])
 def test_round_trip_in_nm_with_angstrom_header(tmp_path, dtype):
     import mrcfile
 
-    lat = _lattice(dtype)
-    write_mrc_lattice(tmp_path / "a.mrc", lat)
+    volume = _volume(dtype)
+    write_mrc(tmp_path / "a.mrc", volume, PIXEL, ORIGIN)
     with mrcfile.open(tmp_path / "a.mrc") as mrc:  # the header is in Angstrom
         assert float(mrc.voxel_size.x) == 20 and float(mrc.header.origin.x) == 40
-    back = read_mrc_lattice(tmp_path / "a.mrc")
-    assert back.units == "nm"
-    assert back.data.dtype == dtype
-    np.testing.assert_array_equal(back.data, lat.data)
-    np.testing.assert_allclose(back.bounding_box, lat.bounding_box)
+    data, voxel_size, origin = read_mrc(tmp_path / "a.mrc")
+    assert data.dtype == dtype
+    np.testing.assert_array_equal(data, volume)
+    np.testing.assert_array_equal(voxel_size, [PIXEL] * 3)
+    np.testing.assert_array_equal(origin, ORIGIN)
+
+
+def test_header_values_survive_repeated_round_trips_exactly(tmp_path):
+    import mrcfile
+
+    angstrom = np.float32([13.1981811, 1234.567, -678.9, 321.01])
+    write_mrc(tmp_path / "a.mrc", _volume(np.int16), 1.0)
+    with mrcfile.open(tmp_path / "a.mrc", "r+") as mrc:
+        mrc.voxel_size = angstrom[0]
+        mrc.header.origin = tuple(angstrom[1:])
+    with mrcfile.open(tmp_path / "a.mrc") as mrc:
+        pixel = float(mrc.voxel_size.x)
+    for _ in range(3):
+        data, voxel_size, origin = read_mrc(tmp_path / "a.mrc")
+        write_mrc(tmp_path / "a.mrc", data, voxel_size[0], origin)
+    with mrcfile.open(tmp_path / "a.mrc") as mrc:
+        assert float(mrc.voxel_size.x) == pixel
+        assert [float(mrc.header.origin[c]) for c in "xyz"] == angstrom[1:].tolist()
 
 
 def test_uint8_is_stored_unsigned_16_bit_with_values_intact(tmp_path):
-    lat = _lattice(np.uint8)
-    lat.data[0, 0, :3] = [0, 128, 255]  # would flip sign if read as signed bytes
-    write_mrc_lattice(tmp_path / "a.mrc", lat)
-    back = read_mrc_lattice(tmp_path / "a.mrc")
-    assert back.data.dtype == np.uint16
-    np.testing.assert_array_equal(back.data, lat.data)
+    volume = _volume(np.uint8)
+    volume[0, 0, :3] = [0, 128, 255]  # would flip sign if read as signed bytes
+    write_mrc(tmp_path / "a.mrc", volume, PIXEL)
+    data, _, origin = read_mrc(tmp_path / "a.mrc")
+    assert data.dtype == np.uint16
+    np.testing.assert_array_equal(data, volume)
+    np.testing.assert_array_equal(origin, [0, 0, 0])
 
 
 def test_float64_is_written_as_float32(tmp_path):
-    write_mrc_lattice(tmp_path / "a.mrc", _lattice(np.float64))
-    assert read_mrc_lattice(tmp_path / "a.mrc").data.dtype == np.float32
-
-
-def test_unknown_units_warn_and_are_written_as_angstrom(tmp_path):
-    with pytest.warns(UserWarning, match="unknown units"):
-        write_mrc_lattice(tmp_path / "a.mrc", _lattice(np.float32, units=None))
-    np.testing.assert_allclose(  # 2 written as Angstrom, read back in nm
-        read_mrc_lattice(tmp_path / "a.mrc").voxel_size, [0.2, 0.2, 0.2], rtol=1e-6
-    )  # the header holds float32
+    write_mrc(tmp_path / "a.mrc", _volume(np.float64), PIXEL)
+    assert read_mrc(tmp_path / "a.mrc")[0].dtype == np.float32
 
 
 def test_write_errors(tmp_path):
     with pytest.raises(ValueError, match="no MRC equivalent"):
-        write_mrc_lattice(tmp_path / "a.mrc", _lattice(np.int64))
-    flat = AmiraLattice(np.zeros((4, 5), np.float32), (0,) * 6, "nm")
+        write_mrc(tmp_path / "a.mrc", _volume(np.int64), PIXEL)
     with pytest.raises(ValueError, match="must be"):
-        write_mrc_lattice(tmp_path / "a.mrc", flat)
+        write_mrc(tmp_path / "a.mrc", np.zeros((4, 5), np.float32), PIXEL)
 
 
 def _byte_mrc(path, values, stamp_flags=None, stats="file"):
@@ -100,7 +108,7 @@ def test_byte_sign_follows_imod(tmp_path, values, stamp_flags, stats, sign, reas
     with mrcfile.open(tmp_path / "b.mrc", permissive=True) as mrc:
         found, why, guessed = detect_byte_sign(mrc.header, mrc.data)
     assert (found, guessed) == (sign, False) and why.startswith(reason)
-    data = read_mrc_lattice(tmp_path / "b.mrc").data
+    data, _, _ = read_mrc(tmp_path / "b.mrc")
     assert data.dtype == (np.int8 if sign == "signed" else np.uint8)
     np.testing.assert_array_equal(data, raw.view(data.dtype))
 
@@ -108,6 +116,6 @@ def test_byte_sign_follows_imod(tmp_path, values, stamp_flags, stats, sign, reas
 def test_byte_sign_guess_warns_and_explicit_sign_overrides(tmp_path):
     _byte_mrc(tmp_path / "b.mrc", [0, 100, 200], stats=None)
     with pytest.warns(UserWarning, match="read as unsigned .guessed as IMOD does"):
-        assert read_mrc_lattice(tmp_path / "b.mrc").data.dtype == np.uint8
+        assert read_mrc(tmp_path / "b.mrc")[0].dtype == np.uint8
     _byte_mrc(tmp_path / "s.mrc", [0, 100, 200], stamp_flags=1)
-    assert read_mrc_lattice(tmp_path / "s.mrc", "unsigned").data.max() == 200
+    assert read_mrc(tmp_path / "s.mrc", "unsigned")[0].max() == 200
