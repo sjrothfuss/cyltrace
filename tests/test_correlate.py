@@ -17,7 +17,7 @@ from cyltrace.correlate import (
     rasterize_cylinder,
     template_half_width,
 )
-from cyltrace.evaluate import match_rates
+from cyltrace.evaluate import compare_lines
 from cyltrace.io.amira import read_lattice, read_spatial_graph
 from cyltrace.trace import TraceParameters, trace_lines
 from cyltrace.wedge import MissingWedge
@@ -481,13 +481,13 @@ def test_matches_amira_reference(amira_reference, dataset):
     amira = read_spatial_graph(amira_reference / ref.lines)
     ours = [image.origin + vs * line.points for line in lines]
     amira_lines = [amira.edge_points(e) for e in range(len(amira.edges))]
-    rates = match_rates(ours, amira_lines, radius=2 * vs, spacing=0.25 * vs)
+    result = compare_lines(ours, amira_lines, radius=2 * vs)
     if ref.exact_lines:
         assert abs(len(ours) - len(amira_lines)) <= 1
-        assert rates.false_positive_rate < ref.line_rates
-        assert rates.false_negative_rate < ref.line_rates
+        assert result.weber_fpr < ref.line_rates, result.summary()
+        assert result.weber_fnr < ref.line_rates, result.summary()
     else:
-        assert rates.false_negative_rate < 0.1
+        assert result.weber_fnr < 0.1, result.summary()
 
 
 def test_progress_reports_every_orientation_and_leaves_result_unchanged():

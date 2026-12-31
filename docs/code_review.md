@@ -10,7 +10,8 @@ asked.
 
 1. `trace.py` — part 1 (setup, cone) ✅ · part 2 (tracing loop) ✅ · part 3 (`lines_to_spatial_graph`) ✅
 2. `io/amira.py` ✅ — `.am` lattices and spatial graphs
-3. `evaluate.py` ⏭ **next** — FPR/FNR point matching (what "validated" means)
+3. `evaluate.py` ⏭ **next** — compares two line sets (what "validated" means);
+   rewritten 2026-12-31, see below
 4. `cli.py` — `trace` command (wires 1–3 together), with its `--species`,
    `--device` and threshold defaults (`_apply_species`, `_devices`)
 5. `correlate.py` → `wedge.py` → `wedge_estimate.py` (step 1)
@@ -64,6 +65,18 @@ asked.
 - Left as is: field lines with unusual spacing are skipped; a missing
   `CoordType` is read as uniform; `validate()` does not check that lines end
   on their vertices.
+
+### `evaluate.py` (rewritten 2026-12-31 before its review)
+
+- The old version followed Weber §2.5 (checked against the paper), which cannot
+  see broken, joined or duplicate lines. `compare_lines` matches lines by
+  distance and direction and reports missed, extra and duplicate length, breaks,
+  joins, distances and line counts, per line and in total. Weber's rates are
+  kept (`weber_fpr`, `weber_fnr`); the Amira tests use those, limits unchanged.
+- In text, say "missed" and "extra" (or recall and precision): Weber's "FPR" is
+  FP / (TP + FP), the false discovery rate.
+- For any accuracy claim: score Harold and Amira against the same manual
+  tracings. Fix `radius` and `max_angle` beforehand and report other values too.
 
 ## Open flags from the review (not yet acted on)
 

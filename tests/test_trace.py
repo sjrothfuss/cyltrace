@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from cyltrace.correlate import orientation_code_table
-from cyltrace.evaluate import match_rates
+from cyltrace.evaluate import compare_lines
 from cyltrace.io.amira import (
     read_lattice,
     read_spatial_graph,
@@ -282,9 +282,9 @@ def test_matches_amira_reference(amira_reference, run):
     ref = [amira.edge_points(e) for e in range(len(amira.edges))]
 
     assert len(ours) == len(ref)
-    rates = match_rates(ours, ref, radius=2 * vs, spacing=0.25 * vs)
-    assert rates.false_positive_rate < 0.03
-    assert rates.false_negative_rate < 0.03
+    result = compare_lines(ours, ref, radius=2 * vs)
+    assert result.weber_fpr < 0.03, result.summary()
+    assert result.weber_fnr < 0.03, result.summary()
 
     # Most lines are reproduced point for point, with Amira's quality values.
     q = amira.point_attributes["ContinuationQuality"]
