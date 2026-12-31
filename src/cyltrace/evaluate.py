@@ -6,8 +6,9 @@ Both line sets are resampled densely along their polylines. A point is
     FPR = #FP / (#TP_test + #FP)     unmatched fraction of the test tracing
     FNR = #FN / (#TP_ref + #FN)      unmatched fraction of the reference
 
-These measure agreement in total traced length; they are insensitive to how
-lines are broken up (see Weber Fig. 5).
+These measure agreement in total traced length. They cannot see broken lines
+(Weber Fig. 5) or duplicate lines, so compare the line counts too: Weber §3.2
+reports the ratio of test to reference lines.
 """
 
 from dataclasses import dataclass
@@ -24,6 +25,8 @@ class MatchResult:
     false_negative_rate: float
     n_test_points: int
     n_reference_points: int
+    n_test_lines: int
+    n_reference_lines: int
 
 
 def resample_polyline(points: np.ndarray, spacing: float) -> np.ndarray:
@@ -57,8 +60,10 @@ def match_rates(
 
     Args:
         test_lines, reference_lines: Lists of ``(N, 3)`` polylines, same units.
-        radius: Matching distance (Weber used ~half the filament diameter).
-        spacing: Resampling distance; should be well below ``radius``.
+        radius: Matching distance. Weber used 10 nm, about half a microtubule's
+            diameter (§3.1).
+        spacing: Resampling distance; should be well below ``radius``. Weber
+            used 1 nm (§2.5).
     """
     if radius <= 0:
         raise ValueError("radius must be positive")
@@ -73,6 +78,8 @@ def match_rates(
         false_negative_rate=float(1 - ref_matched.mean()),
         n_test_points=len(test),
         n_reference_points=len(ref),
+        n_test_lines=len(test_lines),
+        n_reference_lines=len(reference_lines),
     )
 
 

@@ -30,6 +30,16 @@ def test_disjoint_and_partial_overlap():
     assert r.false_negative_rate == pytest.approx(0.5, abs=0.03)
 
 
+def test_line_counts_show_what_the_rates_cannot():
+    line = np.array([[0, 0, 0], [20, 0, 0]], dtype=float)
+    halves = [line / 2, line / 2 + [10, 0, 0]]
+    duplicates = [line, line + [0, 0.5, 0], line - [0, 0.5, 0]]
+    for test, n_lines in ((halves, 2), (duplicates, 3)):
+        r = match_rates(test, [line], radius=1.0, spacing=0.5)
+        assert r.false_positive_rate == 0 and r.false_negative_rate == 0
+        assert (r.n_test_lines, r.n_reference_lines) == (n_lines, 1)
+
+
 def test_input_validation():
     with pytest.raises(ValueError):
         match_rates([], [np.zeros((2, 3))], radius=1, spacing=0.5)
