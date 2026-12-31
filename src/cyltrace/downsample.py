@@ -11,10 +11,9 @@ Coarse voxel ``j`` covers the input from edge ``j * factor`` to
 Input beyond the last complete coarse voxel is dropped.
 """
 
-from __future__ import annotations
-
 import re
 from dataclasses import dataclass, replace
+from typing import Self
 
 import numpy as np
 import torch
@@ -53,7 +52,7 @@ class InputGrid:
         return _LABEL.format(*self.shape[::-1], round(self.factor, 12))
 
     @classmethod
-    def from_label(cls, label: str) -> InputGrid | None:
+    def from_label(cls, label: str) -> Self | None:
         """The grid in a header text, or None if it is not one."""
         match = _LABEL_PATTERN.search(label)
         if match is None:
