@@ -119,6 +119,21 @@ asked.
 10. **Set default thresholds.** The current 80 % / 70 % of the field's maximum
     is too strict for microtubules and segmentations. Not decided (SJR,
     2026-12-23); evidence and suggestion in "Default thresholds" below.
+11. **Pass plain values instead of lattices** (agreed with SJR, 2026-12-31;
+    after the `io/amira.py` review). `_read_volume` returns
+    `data, pixel_size, origin` in nm, and `write_mrc` takes them, as in
+    ttmask, torch-fourier-rescale and pytom-match-pick. Keep the origin (those
+    packages drop it): outputs must overlay a cropped tomogram. `AmiraLattice`
+    stays in `amira.py`, used only to read and write `.am`; `io/mrc.py` stops
+    importing it. Outputs must be identical before and after.
+12. **Move orientation decoding to `correlate.py`**, next to the encoder
+    (agreed with SJR, 2026-12-31).
+13. **Record the input's grid in downsampled `.am` fields** (agreed with SJR,
+    2026-12-31). Only the MRC fields have it now, so `trace` on `.am` fields
+    that `correlate` downsampled writes STAR coordinates in coarse voxels
+    (e.g. 25 Å), not the tomogram's. Write the label of
+    `InputGrid.to_label` into the `.am` header and read it in
+    `_read_input_grid`; update `docs/usage.md`.
 
 ## GPU validation (2026-12-23, RTX 2080 Ti, branch at a5cc738)
 
