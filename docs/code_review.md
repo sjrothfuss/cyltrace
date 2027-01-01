@@ -10,13 +10,13 @@ asked.
 
 1. `trace.py` — part 1 (setup, cone) ✅ · part 2 (tracing loop) ✅ · part 3 (`lines_to_spatial_graph`) ✅
 2. `io/amira.py` ✅ — `.am` lattices and spatial graphs
-3. `evaluate.py` ⏭ **next** — compares two line sets (what "validated" means);
-   rewritten 2026-12-31, see below
-4. `cli.py` — `trace` command (wires 1–3 together), with its `--species`,
-   `--device` and threshold defaults (`_apply_species`, `_devices`)
-5. `correlate.py` → `wedge.py` → `wedge_estimate.py` (step 1)
-6. Rest of `cli.py` (`correlate`, `run`, `wedge`; wedge default) and
-   `presets.py`; each module's tests after the module
+3. `correlate.py` ⏭ **next** → `wedge.py` (the core of step 1; SJR moved these up
+   on 2027-01-01)
+4. `downsample.py`, `wedge_estimate.py`
+5. `evaluate.py` — compares two line sets (what "validated" means); rewritten
+   2026-12-31, see below. Left as is for now. SJR can get manual or validated
+   traces for the manuscript
+6. `cli.py` and `presets.py`; each module's tests after the module
 
 ## Done so far
 
@@ -353,5 +353,5 @@ orientation scheme (version, step, `min_angle_to_z`).
 
 ## Resuming
 
-Ask Claude to read this file and continue with `evaluate.py`. Update this file at the end
+Ask Claude to read this file and continue with `correlate.py`. Update this file at the end
 of each part.
